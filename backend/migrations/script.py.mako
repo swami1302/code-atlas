@@ -9,6 +9,10 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+## Autogenerate writes vector columns as pgvector.sqlalchemy.vector.VECTOR() but
+## never imports it (NameError on upgrade). Unused in most migrations: the
+## pre-commit ruff --fix removes it from those.
+import pgvector.sqlalchemy.vector
 ${imports if imports else ""}
 
 # revision identifiers, used by Alembic.

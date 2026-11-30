@@ -11,7 +11,7 @@ from db import SessionLocal
 from indexing import index_snapshot
 from jobs import INDEX_QUEUE
 from log import setup_logging
-from models import IndexJob
+from models import IndexJob, Repository, RepoSnapshot
 
 setup_logging("worker")
 logger = logging.getLogger(__name__)
@@ -22,6 +22,27 @@ async def set_job(snapshot_id: UUID, **values) -> None:
     async with SessionLocal() as session:
         await session.execute(
             update(IndexJob).where(IndexJob.snapshot_id == snapshot_id).values(**values)
+        )
+        await session.commit()
+
+
+async def complete(snapshot_id: UUID) -> None:
+    """Mark the job completed and make this snapshot the one chat searches, in one
+    transaction: both change together or neither does. The repo switches from its
+    old snapshot to the new one in a single UPDATE, so a search never sees a
+    half-indexed snapshot."""
+    async with SessionLocal() as session:
+        await session.execute(
+            update(IndexJob)
+            .where(IndexJob.snapshot_id == snapshot_id)
+            .values(state="completed", error=None)
+        )
+        # UPDATE repositories ... FROM repo_snapshots: the repo this snapshot is of
+        await session.execute(
+            update(Repository)
+            .where(Repository.id == RepoSnapshot.repository_id)
+            .where(RepoSnapshot.id == snapshot_id)
+            .values(current_snapshot_id=snapshot_id)
         )
         await session.commit()
 
@@ -52,7 +73,7 @@ async def process(job: Job, token: str) -> None:
         )
         raise
 
-    await set_job(snapshot_id, state="completed", error=None)
+    await complete(snapshot_id)
     logger.info("Snapshot %s indexed", snapshot_id)
 
 

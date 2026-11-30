@@ -129,6 +129,22 @@ class ChunkEmbedding(Base):
     embedding: Mapped[list[float]] = mapped_column(Vector())
 
 
+# HNSW: a graph linking each vector to its near neighbours, so a search walks a
+# few hundred vectors instead of comparing the query with all of them. One index
+# per model: a partial index (WHERE model = ...) over only that model's rows,
+# cast to its size, since HNSW needs a fixed size and the column has none.
+# Searches must repeat the exact cast (embedding::vector(1536)) and filter on the
+# same model, or Postgres can't use this index.
+Index(
+    "ix_chunk_embeddings_gemini_1536",
+    func.cast(ChunkEmbedding.embedding, Vector(1536)).label("embedding"),
+    postgresql_using="hnsw",
+    # Cosine distance (<=>), the measure the search sorts by
+    postgresql_ops={"embedding": "vector_cosine_ops"},
+    postgresql_where=ChunkEmbedding.model == "gemini-embedding-2:1536",
+)
+
+
 JOB_STATES = ("queued", "processing", "completed", "failed")
 
 

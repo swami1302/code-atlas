@@ -150,16 +150,21 @@ flowchart TD
 | Table | Key columns |
 |---|---|
 | `users` | id, github_id, login, created_at |
-| `repositories` | id, owner, name, default_branch, is_private |
-| `repo_snapshots` | id, repository_id, commit_sha, status, indexed_at (unique repository_id + commit_sha) |
-| `files` | id, snapshot_id, path, language, content_hash, size |
-| `chunks` | id, file_id, symbol_name, symbol_kind, start_line, end_line, content, content_hash, embedding `vector`, search_tsv `tsvector` |
-| `index_jobs` | id, snapshot_id, state (queued/processing/completed/failed), error, attempts |
+| `repositories` | id, owner, name, default_branch, current_snapshot_id, created_at (unique owner + name; is_private in Phase 4) |
+| `repo_snapshots` | id, repository_id, commit_sha, created_at (unique repository_id + commit_sha) |
+| `chunks` | id, snapshot_id, path, language, start_line, end_line, symbol, kind, signature, content, content_hash, search_tsv `tsvector` (unique snapshot_id + path + start_line) |
+| `chunk_embeddings` | content_hash + model (primary key), embedding `vector` (untyped: one column for every model) |
+| `index_jobs` | id, snapshot_id (unique), state (queued/processing/completed/failed), error, attempts, created_at, updated_at |
 | `repo_access` | user_id, repository_id (Phase 4) |
 | `conversations`, `messages` | chat history, cited chunk IDs per message |
 | `eval_runs` | config JSON, metrics JSON, created_at |
 
-Indexes: HNSW on `chunks.embedding`, GIN on `chunks.search_tsv`.
+No `files` table: the path lives on each chunk, and `read_file` rebuilds
+a file from its chunks.
+
+Indexes: GIN on `chunks.search_tsv` (Phase 1); one partial HNSW index
+per model on `chunk_embeddings.embedding`, cast to that model's size,
+e.g. `vector(1536)` (Phase 2).
 Public repositories are indexed once per commit SHA and shared across
 users.
 
@@ -170,15 +175,17 @@ before adding advanced features.
 
 ### Phase 0 --- Foundation
 
--   [ ] Create a public GitHub repository and initial README.
--   [ ] Set up the monorepo (see section 8): `apps/web` (pnpm),
-    `services/api`, `services/worker`, `packages/core` (uv workspace).
--   [ ] Add Docker Compose for PostgreSQL + pgvector and Redis.
--   [ ] Configure uv, FastAPI, ruff, pytest; Next.js, TypeScript,
-    ESLint, Prettier.
--   [ ] Add `.env.example`; ensure real secrets are ignored by Git.
--   [ ] Add Alembic and the initial schema (section 4).
--   [ ] Verify the BullMQ Python package supports what you need:
+-   [x] Create a public GitHub repository and initial README.
+-   [x] Set up the repo: `frontend/` (Next.js, pnpm) and `backend/` (one
+    uv project; the worker is the same code with a different command).
+-   [x] Add Docker Compose for the backend and frontend; PostgreSQL
+    (pgvector) on Neon and Redis on Upstash.
+-   [x] Configure uv, FastAPI, ruff; Next.js, TypeScript, ESLint,
+    Prettier. (pytest moved to Phase 1, when real logic arrived.)
+-   [x] Add `.env.example`; ensure real secrets are ignored by Git.
+-   [x] Add Alembic and enable pgvector (tables come in the phase that
+    uses them).
+-   [x] Verify the BullMQ Python package supports what you need:
     retries, backoff, job progress, and graceful worker shutdown.
 
 **Exit criteria:** A new developer can start the stack locally using
@@ -186,29 +193,34 @@ documented commands.
 
 ### Phase 1 --- Repository ingestion (public repositories)
 
--   [ ] Accept a public GitHub URL (CLI or API endpoint) and record the
+-   [x] Accept a public GitHub URL (`POST /repos`) and record the
     default branch and commit SHA.
--   [ ] Download the repository as a single commit tarball (avoids
+-   [x] Download the repository as a single commit tarball (avoids
     per-file API calls and rate limits).
--   [ ] Ignore `.git`, dependency folders, build outputs, binaries,
-    lockfiles, oversized files, and likely secrets.
--   [ ] Support TypeScript, JavaScript, Python, and PHP code.
--   [ ] Index important non-code files with text chunking: README,
+-   [x] Ignore `.git`, dependency folders, build outputs, binaries,
+    lockfiles, oversized files, and likely secrets (an extension
+    allowlist keeps out `.env`, keys and binaries).
+-   [x] Support TypeScript, JavaScript, Python, and PHP code.
+-   [x] Index important non-code files with text chunking: README,
     Markdown docs, Dockerfile, YAML, SQL migrations, package manifests.
--   [ ] Parse code with Tree-sitter; chunk by function/class.
--   [ ] Add fallback chunks for top-level code (routes, config, module
+-   [x] Parse code with Tree-sitter; chunk by function/class.
+-   [x] Add fallback chunks for top-level code (routes, config, module
     statements) that is not inside a function or class.
--   [ ] Split oversized functions and merge tiny ones.
--   [ ] Prepend a contextual header to each chunk before embedding: file
-    path, language, class name, and function signature/docstring.
--   [ ] Generate embeddings with `gemini-embedding-2` at 1536 dims,
+-   [x] Split oversized functions (classes at their methods, then whole
+    lines) and pack small doc paragraphs together. Merging tiny code
+    chunks is deferred until retrieval evals show it matters.
+-   [x] Prepend a contextual header to each chunk before embedding:
+    `path > symbol` (e.g. `Service.save`), plus the function signature
+    on pieces 2+ of a split function. Docstrings stay in the content.
+-   [x] Generate embeddings with `gemini-embedding-2` at 1536 dims,
     stored in `chunk_embeddings` keyed by (content_hash, model).
--   [ ] Build the keyword index with identifier splitting
-    (`getCurrentUser` → `get current user getcurrentuser`,
-    `get_current_user` → `get current user get_current_user`).
--   [ ] Store chunks, vectors, and tsvectors in PostgreSQL.
--   [ ] Track job states: queued, processing, completed, failed.
--   [ ] Add retries, idempotency (repository + commit SHA), and
+-   [x] Build the keyword index with identifier splitting: a name gives
+    its parts plus the parts joined (`getCurrentUser` and
+    `get_current_user` → `get current user getcurrentuser`), stored as
+    `to_tsvector('simple', ...)` in `chunks.search_tsv` with a GIN index.
+-   [x] Store chunks, vectors, and tsvectors in PostgreSQL.
+-   [x] Track job states: queued, processing, completed, failed.
+-   [x] Add retries, idempotency (repository + commit SHA), and
     embedding reuse by content hash.
 -   [ ] Add ingestion tests using a small fixture repository.
 -   [ ] Start writing benchmark questions (Phase 3) for your chosen

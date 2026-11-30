@@ -25,29 +25,51 @@ client = genai.Client(
 )
 
 
-async def embed_documents(texts: list[str]) -> list[list[float]]:
-    """One vector per text, in the same order. One API request: pass at most
-    BATCH_SIZE texts."""
+async def embed(texts: list[str]) -> list[list[float]]:
+    """One vector per text, in the same order, embedded exactly as given (callers
+    add the task prefix). One API request: pass at most BATCH_SIZE texts."""
     response = await client.aio.models.embed_content(
         model=MODEL,
         # Each text in its own Content: a plain list of strings is read as one
-        # multi-part input and comes back as a single combined vector.
-        # gemini-embedding-2 has no task_type setting; this prefix tells it the
-        # text is a document to be found (queries get their own prefix, Phase 2).
-        contents=[
-            types.Content(parts=[types.Part(text=f"title: none | text: {text}")])
-            for text in texts
-        ],
+        # multi-part input and comes back as a single combined vector
+        contents=[types.Content(parts=[types.Part(text=text)]) for text in texts],
         config=types.EmbedContentConfig(output_dimensionality=DIMENSIONS),
     )
     return [embedding.values for embedding in response.embeddings]
 
 
+# gemini-embedding-2 has no task_type setting. Instead Google's docs give text
+# prefixes that say which side of a search a text is on; a document and a query
+# only line up when both use the pair for the same task (here: code retrieval).
+
+
+async def embed_documents(texts: list[str]) -> list[list[float]]:
+    """Chunks, the documents to be found. At most BATCH_SIZE texts."""
+    return await embed([f"title: none | text: {text}" for text in texts])
+
+
+async def embed_query(query: str) -> list[float]:
+    """A search query, embedded at search time and never stored."""
+    (vector,) = await embed([f"task: code retrieval | query: {query}"])
+    return vector
+
+
 if __name__ == "__main__":
     # Self-check, calls the real API: python embedding.py
     import asyncio
+    import math
 
-    vectors = asyncio.run(embed_documents(["def add(a, b): return a + b", "# Hi"]))
-    # Two inputs, two vectors (not one combined)
-    assert len(vectors) == 2 and all(len(v) == DIMENSIONS for v in vectors)
+    def cosine(a: list[float], b: list[float]) -> float:
+        return sum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b))
+
+    async def check() -> None:
+        docs = await embed_documents(["def add(a, b): return a + b", "# Hi"])
+        # Two inputs, two vectors (not one combined)
+        assert len(docs) == 2 and all(len(v) == DIMENSIONS for v in docs)
+        query = await embed_query("function that sums two numbers")
+        assert len(query) == DIMENSIONS
+        # The prefixes pair up: the query lands nearer the code that answers it
+        assert cosine(query, docs[0]) > cosine(query, docs[1])
+
+    asyncio.run(check())
     print("embedding: ok")
