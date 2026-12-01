@@ -126,14 +126,19 @@ async def search(snapshot_id: UUID, query: str, k: int = 8) -> list[Result]:
     ]
 
 
-async def main(repo: str, query: str) -> None:
+async def current_snapshot_id(repo: str) -> UUID | None:
+    """The snapshot searches use for "owner/name", or None if not indexed yet."""
     owner, name = repo.split("/")
     async with SessionLocal() as session:
-        snapshot_id = await session.scalar(
+        return await session.scalar(
             select(Repository.current_snapshot_id).where(
                 Repository.owner == owner, Repository.name == name
             )
         )
+
+
+async def main(repo: str, query: str) -> None:
+    snapshot_id = await current_snapshot_id(repo)
     if snapshot_id is None:
         sys.exit(f"{repo}: not indexed yet")
     for r in await search(snapshot_id, query):
