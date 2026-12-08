@@ -1,0 +1,6 @@
+// Every TanStack Query key, in one place. A key names one piece of cached data: the
+// code that fetches it and the code that refreshes it must use exactly the same key.
+
+// repos
+export const QUERY_GET_REPOS = "get_repos";
+export const QUERY_GET_REPO = "get_repo"; // + owner, name

@@ -6,10 +6,11 @@ from uuid import UUID
 
 import openai
 from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from redis.asyncio import Redis
-from sqlalchemy import text
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import retrieval
@@ -28,6 +29,14 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI()
 register_error_handlers(app)
+# Lets the frontend's pages read our responses: to a browser, port 3000 and port 8000
+# are different sites. It only adds headers, so the SSE stream is not buffered.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.frontend_url],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
 
 # One shared client; it keeps its own connection pool to Upstash.
 redis = Redis.from_url(settings.redis_url)
@@ -45,11 +54,12 @@ async def health() -> ApiResponse[dict[str, str]]:
     return ApiResponse(message="Healthy", data={"database": "ok", "redis": "ok"})
 
 
-# Message per job state for POST /repos ("failed" is reset to "queued" before this)
+# Message per job state. Only GET shows "failed": POST resets it to "queued" first.
 REPO_MESSAGES = {
     "queued": "Repository queued for indexing",
     "processing": "Repository is being indexed",
     "completed": "Repository already indexed",
+    "failed": "Indexing failed",
 }
 
 
@@ -130,6 +140,58 @@ async def add_repo(
             state=job.state,
         ),
     )
+
+
+# Every repo with its newest snapshot and that snapshot's job. DISTINCT ON keeps the
+# first row of each repo; the ORDER BY makes that the newest snapshot, and lists the
+# newest repos first (uuidv7 ids sort by time). It doesn't use current_snapshot_id:
+# that stays empty until the first indexing is done.
+NEWEST_SNAPSHOTS = (
+    select(Repository, RepoSnapshot, IndexJob)
+    .join(RepoSnapshot, RepoSnapshot.repository_id == Repository.id)
+    .join(IndexJob, IndexJob.snapshot_id == RepoSnapshot.id)
+    .ext(distinct_on(Repository.id))
+    .order_by(Repository.id.desc(), RepoSnapshot.created_at.desc())
+)
+
+
+def repo_response(
+    repo: Repository, snapshot: RepoSnapshot, job: IndexJob
+) -> RepoResponse:
+    return RepoResponse(
+        repository_id=repo.id,
+        owner=repo.owner,
+        name=repo.name,
+        default_branch=repo.default_branch,
+        snapshot_id=snapshot.id,
+        commit_sha=snapshot.commit_sha,
+        job_id=job.id,
+        state=job.state,
+    )
+
+
+# The home page's list, in any state: the UI shows which ones are still indexing
+@app.get("/repos")
+async def list_repos(session: Session) -> ApiResponse[list[RepoResponse]]:
+    rows = await session.execute(NEWEST_SNAPSHOTS)
+    return ApiResponse(
+        message="Repositories", data=[repo_response(*row) for row in rows]
+    )
+
+
+# The home page polls this while a repo is being indexed
+@app.get("/repos/{owner}/{name}")
+async def get_repo(
+    owner: str, name: str, session: Session
+) -> ApiResponse[RepoResponse]:
+    result = await session.execute(
+        NEWEST_SNAPSHOTS.where(Repository.owner == owner, Repository.name == name)
+    )
+    row = result.first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{owner}/{name} not found")
+    data = repo_response(*row)
+    return ApiResponse(message=REPO_MESSAGES[data.state], data=data)
 
 
 async def indexed_snapshot(owner: str, name: str) -> UUID:

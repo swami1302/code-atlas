@@ -1,0 +1,124 @@
+import { EventSourceParserStream } from "eventsource-parser/stream";
+import { API_URL } from "@/lib/api";
+
+// The ask endpoint's stream, and what one question looks like as its events arrive.
+
+export type Citation = {
+  path: string;
+  start_line: number;
+  end_line: number;
+  url: string; // GitHub, pinned to the commit
+  text: string;
+};
+
+export type Answer = {
+  text: string;
+  stopped_by: "answer" | "step_limit" | "token_budget";
+  citations: Record<string, Citation>; // by label: "c1" -> the code
+  unknown_citations: string[];
+};
+
+export type AskError = { message: string; retryable: boolean };
+
+// The four events the backend sends (to_sse and error_event in backend/main.py)
+type AskEvent =
+  | {
+      event: "tool_call";
+      // A string when the LLM wrote broken JSON
+      data: { name: string; arguments: Record<string, unknown> | string };
+    }
+  | {
+      event: "tool_done";
+      data: { name: string; labels: string[]; note: string };
+    }
+  | { event: "answer"; data: Answer }
+  | { event: "error"; data: AskError };
+
+/** Ask a question; yields the backend's events as they arrive. Aborting the signal
+ * closes the connection, which makes the backend stop the agent. */
+export async function* ask(
+  owner: string,
+  name: string,
+  question: string,
+  signal: AbortSignal,
+): AsyncGenerator<AskEvent> {
+  // fetch, not axios: fetch gives us the response body while it is still arriving
+  const response = await fetch(`${API_URL}/repos/${owner}/${name}/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+    signal,
+  });
+
+  // Failed before the stream began (404, 422, 500): a normal JSON error. Passed on
+  // as an error event, so the chat handles every failure the same way.
+  if (!response.ok || !response.body) {
+    const body = await response.json().catch(() => null);
+    yield {
+      event: "error",
+      data: {
+        message: body?.message ?? "Something went wrong.",
+        retryable: response.status >= 500,
+      },
+    };
+    return;
+  }
+
+  // bytes -> text -> SSE events. One network chunk can hold half an event or
+  // several; the parser waits until an event is complete.
+  const reader = response.body
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(new EventSourceParserStream())
+    .getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    yield { event: value.event, data: JSON.parse(value.data) } as AskEvent;
+  }
+}
+
+export type Step = {
+  name: string;
+  arguments: Record<string, unknown> | string;
+  done: boolean;
+  labels: string[];
+  note: string;
+};
+
+/** One question and everything that came back for it. */
+export type Message = {
+  question: string;
+  status: "running" | "done" | "stopped" | "failed";
+  steps: Step[];
+  answer?: Answer;
+  error?: AskError;
+};
+
+/** The message after one more event. Returns a new object instead of changing the
+ * old one: that is how React notices there is something new to draw. */
+export function applyEvent(
+  message: Message,
+  { event, data }: AskEvent,
+): Message {
+  switch (event) {
+    case "tool_call": {
+      const step = { ...data, done: false, labels: [], note: "" };
+      return { ...message, steps: [...message.steps, step] };
+    }
+    case "tool_done": {
+      // Results arrive in the order of the calls, so this one belongs to the
+      // first step that is still waiting
+      const waiting = message.steps.findIndex((step) => !step.done);
+      const steps = message.steps.map((step, i) =>
+        i === waiting ? { ...step, ...data, done: true } : step,
+      );
+      return { ...message, steps };
+    }
+    case "answer":
+      return { ...message, status: "done", answer: data };
+    case "error":
+      return { ...message, status: "failed", error: data };
+    default:
+      return message; // an event added to the backend later
+  }
+}

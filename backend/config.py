@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     llm_api_key: str
     llm_model: str
+    # The site allowed to call this API from a browser (CORS). Must match exactly:
+    # http://127.0.0.1:3000 counts as a different site
+    frontend_url: str = "http://localhost:3000"
 
 
 settings = Settings()
