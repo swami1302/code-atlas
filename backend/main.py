@@ -1,12 +1,19 @@
+import json
 import logging
+from collections.abc import AsyncIterator
 from typing import Annotated
+from uuid import UUID
 
+import openai
 from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import retrieval
+from agent import Answer, ToolCall, ToolDone, run_agent
 from config import settings
 from db import engine, get_session
 from errors import register_error_handlers
@@ -14,7 +21,7 @@ from github import RepoError, resolve_repo
 from jobs import enqueue_index
 from log import setup_logging
 from models import IndexJob, Repository, RepoSnapshot
-from schemas import AddRepoRequest, ApiResponse, RepoResponse
+from schemas import AddRepoRequest, ApiResponse, AskRequest, RepoResponse
 
 setup_logging("api")
 logger = logging.getLogger(__name__)
@@ -123,3 +130,85 @@ async def add_repo(
             state=job.state,
         ),
     )
+
+
+async def indexed_snapshot(owner: str, name: str) -> UUID:
+    """The repo's current snapshot. A dependency, so it runs before the stream
+    starts: an unknown repo still gets a normal JSON 404, not a broken stream."""
+    snapshot_id = await retrieval.current_snapshot_id(f"{owner}/{name}")
+    if snapshot_id is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"{owner}/{name} not found or not indexed yet"
+        )
+    return snapshot_id
+
+
+def to_sse(event: ToolCall | ToolDone | Answer, repo: str) -> ServerSentEvent:
+    """One agent event as one SSE message: an event name plus a JSON payload."""
+    match event:
+        case ToolCall(name, arguments):
+            try:  # an object, so the UI can show "Searching <query>" directly
+                args = json.loads(arguments or "{}")
+            except json.JSONDecodeError:  # the LLM's broken JSON, passed on as text
+                args = arguments
+            data = {"name": name, "arguments": args}
+            return ServerSentEvent(event="tool_call", data=data)
+        case ToolDone(name, labels, note):
+            data = {"name": name, "labels": labels, "note": note}
+            return ServerSentEvent(event="tool_done", data=data)
+        case Answer() as answer:
+            citations = {
+                label: {
+                    "path": s.path,
+                    "start_line": s.start_line,
+                    "end_line": s.end_line,
+                    # Pinned to the commit: shows the code as it was when cited
+                    "url": f"https://github.com/{repo}/blob/{answer.commit_sha}/"
+                    f"{s.path}#L{s.start_line}-L{s.end_line}",
+                    "text": s.text,
+                }
+                for label, s in answer.citations.items()
+            }
+            data = {
+                "text": answer.text,
+                "stopped_by": answer.stopped_by,
+                "citations": citations,
+                "unknown_citations": answer.unknown_citations,
+            }
+            return ServerSentEvent(event="answer", data=data)
+
+
+def error_event(error: Exception) -> ServerSentEvent:
+    """The stream's last message when answering fails. The status (200) is already
+    sent, so the failure travels as an event; no internals reach the user."""
+    retryable = True
+    if isinstance(error, openai.RateLimitError):
+        message = "The AI model is rate-limited. Try again in a minute."
+    elif isinstance(error, (openai.APIConnectionError, openai.InternalServerError)):
+        # APIConnectionError includes timeouts; InternalServerError is any 5xx
+        message = "The AI model is unavailable right now. Try again shortly."
+    else:  # our own bug: trying again won't help
+        message, retryable = "Something went wrong while answering.", False
+    return ServerSentEvent(
+        event="error", data={"message": message, "retryable": retryable}
+    )
+
+
+# Streams the agent's steps as they happen, then exactly one answer or error event.
+# FastAPI's built-in SSE: the generator's yields become SSE messages, with
+# keep-alive pings every 15s. If the client disconnects, the generator is
+# cancelled, which stops the agent before its next LLM call.
+@app.post("/repos/{owner}/{name}/ask", response_class=EventSourceResponse)
+async def ask(
+    owner: str,
+    name: str,
+    body: AskRequest,
+    snapshot_id: Annotated[UUID, Depends(indexed_snapshot)],
+) -> AsyncIterator[ServerSentEvent]:
+    logger.info("Ask %s/%s (single_shot=%s)", owner, name, body.single_shot)
+    try:
+        async for event in run_agent(snapshot_id, body.question, body.single_shot):
+            yield to_sse(event, f"{owner}/{name}")
+    except Exception as e:  # not CancelledError: a disconnect still stops everything
+        logger.exception("Ask %s/%s failed", owner, name)
+        yield error_event(e)

@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # Google AI Studio key for the Gemini embedding API
     gemini_api_key: str
+    # The chat LLM behind the agent, through any OpenAI-compatible API. Default:
+    # Gemini's own (free tier); OpenRouter is https://openrouter.ai/api/v1
+    llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    llm_api_key: str
+    llm_model: str
 
 
 settings = Settings()
