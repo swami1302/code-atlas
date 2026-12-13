@@ -14,7 +14,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Postgres 18 built-in: time-ordered UUIDs keep primary-key indexes compact.
@@ -173,3 +173,77 @@ class IndexJob(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class Conversation(Base):
+    """One chat thread about one repo. Belongs to the repo, not to a snapshot, so a
+    chat carries on after a re-index."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=UUIDV7)
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("repositories.id", ondelete="CASCADE"), index=True
+    )
+    # The first question, shown in the sidebar. Copied here so the sidebar doesn't
+    # have to look up every chat's first message.
+    title: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+MESSAGE_STATUSES = ("stopped", "done", "failed")
+
+
+class Message(Base):
+    """One question together with its answer. Saved when the question is asked, then
+    updated when it ends."""
+
+    __tablename__ = "messages"
+    __table_args__ = (CheckConstraint(f"status IN {MESSAGE_STATUSES}", name="status"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=UUIDV7)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    question: Mapped[str] = mapped_column(Text)
+    # Starts as stopped. If the tab is closed or the server dies, our code gets no
+    # chance to save anything, and the row is already right.
+    status: Mapped[str] = mapped_column(String(20), server_default="stopped")
+    # The code version the answer is about. The sha, not a snapshot id: deleting an
+    # old snapshot one day must not delete or break chats.
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    answer: Mapped[str | None] = mapped_column(Text)  # only when done
+    stopped_by: Mapped[str | None] = mapped_column(String(20))  # see agent.Answer
+    # As the UI gets it: {"c1": {path, start_line, end_line, url, text}}. JSON, since
+    # it is only ever loaded whole, together with its answer.
+    citations: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'"))
+    # {message, retryable}, only when failed. none_as_null: Python's None is saved as
+    # SQL NULL, not as the JSON value null.
+    error: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ToolCallLog(Base):
+    """One tool call the agent made for a message. Shows which searches failed: they
+    become benchmark questions (Phase 3). Also redraws the steps in old chats."""
+
+    __tablename__ = "tool_calls"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    # 0, 1, 2, ...: the order the agent made the calls in
+    position: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    # An object, or a string when the LLM wrote broken JSON
+    arguments: Mapped[dict | str] = mapped_column(JSONB)
+    # [{label, path, start_line, end_line}], without the code, to keep rows small.
+    # Empty: the call found nothing.
+    results: Mapped[list] = mapped_column(JSONB)
+    note: Mapped[str] = mapped_column(Text)  # e.g. "File not found: main.py"
+    # Does the answer cite any of the results? NULL: there is no answer to check
+    used: Mapped[bool | None]

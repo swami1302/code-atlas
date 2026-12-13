@@ -4,3 +4,7 @@
 // repos
 export const QUERY_GET_REPOS = "get_repos";
 export const QUERY_GET_REPO = "get_repo"; // + owner, name
+
+// chats
+export const QUERY_GET_CONVERSATIONS = "get_conversations"; // + owner, name
+export const QUERY_GET_MESSAGES = "get_messages"; // + owner, name, chat id (null: new chat)

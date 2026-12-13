@@ -1,5 +1,6 @@
 import json
 import logging
+from collections import defaultdict
 from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
@@ -13,6 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import conversations
 import retrieval
 from agent import Answer, ToolCall, ToolDone, run_agent
 from config import settings
@@ -21,8 +23,24 @@ from errors import register_error_handlers
 from github import RepoError, resolve_repo
 from jobs import enqueue_index
 from log import setup_logging
-from models import IndexJob, Repository, RepoSnapshot
-from schemas import AddRepoRequest, ApiResponse, AskRequest, RepoResponse
+from models import (
+    Conversation,
+    IndexJob,
+    Message,
+    Repository,
+    RepoSnapshot,
+    ToolCallLog,
+)
+from schemas import (
+    AddRepoRequest,
+    AnswerResponse,
+    ApiResponse,
+    AskRequest,
+    ConversationResponse,
+    MessageResponse,
+    RepoResponse,
+    StepResponse,
+)
 
 setup_logging("api")
 logger = logging.getLogger(__name__)
@@ -75,32 +93,32 @@ async def add_repo(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
 
     # Upserts: the UNIQUE constraints make re-submitting the same repo/commit reuse
-    # the existing rows. DO UPDATE (not DO NOTHING) so RETURNING always gives the id.
-    repository_id = await session.scalar(
+    # the existing rows. DO UPDATE (not DO NOTHING) so RETURNING always gives a row.
+    repo = await session.scalar(
         insert(Repository)
         .values(owner=ref.owner, name=ref.name, default_branch=ref.default_branch)
         .on_conflict_do_update(
             index_elements=[Repository.owner, Repository.name],
             set_={"default_branch": ref.default_branch},
         )
-        .returning(Repository.id)
+        .returning(Repository)
     )
-    snapshot_id = await session.scalar(
+    snapshot = await session.scalar(
         insert(RepoSnapshot)
-        .values(repository_id=repository_id, commit_sha=ref.commit_sha)
+        .values(repository_id=repo.id, commit_sha=ref.commit_sha)
         .on_conflict_do_update(
             index_elements=[RepoSnapshot.repository_id, RepoSnapshot.commit_sha],
             set_={"commit_sha": ref.commit_sha},
         )
-        .returning(RepoSnapshot.id)
+        .returning(RepoSnapshot)
     )
-    # One job per snapshot; RETURNING IndexJob gives the whole row as an ORM object
+    # One job per snapshot
     job = await session.scalar(
         insert(IndexJob)
-        .values(snapshot_id=snapshot_id)
+        .values(snapshot_id=snapshot.id)
         .on_conflict_do_update(
             index_elements=[IndexJob.snapshot_id],
-            set_={"snapshot_id": snapshot_id},
+            set_={"snapshot_id": snapshot.id},
         )
         .returning(IndexJob)
     )
@@ -117,7 +135,7 @@ async def add_repo(
     if job.state == "completed":
         response.status_code = status.HTTP_200_OK
     else:
-        await enqueue_index(snapshot_id)
+        await enqueue_index(snapshot.id)
 
     logger.info(
         "%s/%s at %s: job %s (snapshot %s)",
@@ -125,20 +143,10 @@ async def add_repo(
         ref.name,
         ref.commit_sha[:7],
         job.state,
-        snapshot_id,
+        snapshot.id,
     )
     return ApiResponse(
-        message=REPO_MESSAGES[job.state],
-        data=RepoResponse(
-            repository_id=repository_id,
-            owner=ref.owner,
-            name=ref.name,
-            default_branch=ref.default_branch,
-            snapshot_id=snapshot_id,
-            commit_sha=ref.commit_sha,
-            job_id=job.id,
-            state=job.state,
-        ),
+        message=REPO_MESSAGES[job.state], data=repo_response(repo, snapshot, job)
     )
 
 
@@ -194,6 +202,76 @@ async def get_repo(
     return ApiResponse(message=REPO_MESSAGES[data.state], data=data)
 
 
+# The sidebar's list: the repo's chats, newest first (uuidv7 ids sort by time).
+# Only titles: a chat's messages load when it is opened. An unknown repo gives an
+# empty list; the page's GET /repos/{owner}/{name} already reports a 404.
+@app.get("/repos/{owner}/{name}/conversations")
+async def list_conversations(
+    owner: str, name: str, session: Session
+) -> ApiResponse[list[ConversationResponse]]:
+    rows = await session.scalars(
+        select(Conversation)
+        .join(Repository, Repository.id == Conversation.repository_id)
+        .where(Repository.owner == owner, Repository.name == name)
+        .order_by(Conversation.id.desc())
+    )
+    return ApiResponse(
+        message="Conversations",
+        data=[ConversationResponse.model_validate(row) for row in rows],
+    )
+
+
+# An old chat, redrawn: every message with its steps, answer and citations, oldest
+# first. Two queries (messages, then all their tool calls), not one per message.
+@app.get("/conversations/{conversation_id}/messages")
+async def list_messages(
+    conversation_id: UUID, session: Session
+) -> ApiResponse[list[MessageResponse]]:
+    messages = await session.scalars(
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.id)
+    )
+    messages = messages.all()
+    # A chat is saved together with its first message, so no messages: no such chat
+    if not messages:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
+
+    calls = await session.scalars(
+        select(ToolCallLog)
+        .join(Message, Message.id == ToolCallLog.message_id)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(ToolCallLog.position)
+    )
+    steps = defaultdict(list)  # message id -> its steps, in order
+    for call in calls:
+        steps[call.message_id].append(
+            StepResponse(
+                name=call.name,
+                arguments=call.arguments,
+                labels=[result["label"] for result in call.results],
+                note=call.note,
+            )
+        )
+
+    data = [
+        MessageResponse(
+            id=m.id,
+            question=m.question,
+            status=m.status,
+            steps=steps[m.id],
+            answer=AnswerResponse(
+                text=m.answer, stopped_by=m.stopped_by, citations=m.citations
+            )
+            if m.status == "done"
+            else None,
+            error=m.error,
+        )
+        for m in messages
+    ]
+    return ApiResponse(message="Messages", data=data)
+
+
 async def indexed_snapshot(owner: str, name: str) -> UUID:
     """The repo's current snapshot. A dependency, so it runs before the stream
     starts: an unknown repo still gets a normal JSON 404, not a broken stream."""
@@ -203,6 +281,19 @@ async def indexed_snapshot(owner: str, name: str) -> UUID:
             status.HTTP_404_NOT_FOUND, f"{owner}/{name} not found or not indexed yet"
         )
     return snapshot_id
+
+
+async def saved_question(
+    body: AskRequest, snapshot_id: Annotated[UUID, Depends(indexed_snapshot)]
+) -> Message:
+    """The question, saved. A dependency for the same reason as indexed_snapshot: an
+    unknown conversation gets a JSON 404."""
+    message = await conversations.save_question(
+        snapshot_id, body.question, body.conversation_id
+    )
+    if message is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
+    return message
 
 
 def to_sse(event: ToolCall | ToolDone | Answer, repo: str) -> ServerSentEvent:
@@ -235,7 +326,6 @@ def to_sse(event: ToolCall | ToolDone | Answer, repo: str) -> ServerSentEvent:
                 "text": answer.text,
                 "stopped_by": answer.stopped_by,
                 "citations": citations,
-                "unknown_citations": answer.unknown_citations,
             }
             return ServerSentEvent(event="answer", data=data)
 
@@ -256,7 +346,8 @@ def error_event(error: Exception) -> ServerSentEvent:
     )
 
 
-# Streams the agent's steps as they happen, then exactly one answer or error event.
+# Streams one started event, the agent's steps as they happen, then exactly one answer
+# or error event.
 # FastAPI's built-in SSE: the generator's yields become SSE messages, with
 # keep-alive pings every 15s. If the client disconnects, the generator is
 # cancelled, which stops the agent before its next LLM call.
@@ -266,11 +357,38 @@ async def ask(
     name: str,
     body: AskRequest,
     snapshot_id: Annotated[UUID, Depends(indexed_snapshot)],
+    message: Annotated[Message, Depends(saved_question)],
 ) -> AsyncIterator[ServerSentEvent]:
     logger.info("Ask %s/%s (single_shot=%s)", owner, name, body.single_shot)
+    # Which chat this is: the UI needs the id of a new one
+    started = {"conversation_id": str(message.conversation_id)}
+    yield ServerSentEvent(event="started", data=started)
+
+    calls: list[dict] = []
+    results: list[ToolDone] = []
     try:
-        async for event in run_agent(snapshot_id, body.question, body.single_shot):
-            yield to_sse(event, f"{owner}/{name}")
+        # A new chat has no history to load
+        history = (
+            await conversations.load_history(body.conversation_id)
+            if body.conversation_id
+            else []
+        )
+        async for event in run_agent(
+            snapshot_id, body.question, body.single_shot, history
+        ):
+            sse = to_sse(event, f"{owner}/{name}")
+            match event:
+                case ToolCall():
+                    calls.append(sse.data)
+                case ToolDone():
+                    results.append(event)
+                case Answer():  # saved before it is sent: what the user saw is saved
+                    await conversations.save_result(
+                        message.id, calls, results, answer=sse.data
+                    )
+            yield sse
     except Exception as e:  # not CancelledError: a disconnect still stops everything
         logger.exception("Ask %s/%s failed", owner, name)
-        yield error_event(e)
+        sse = error_event(e)
+        await conversations.save_result(message.id, calls, results, error=sse.data)
+        yield sse

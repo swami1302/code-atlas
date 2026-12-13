@@ -19,8 +19,8 @@ Visual patterns every new component should match. Colors are always shadcn token
 
 ### Page header bar
 
-File: components/chat.tsx, components/code-viewer.tsx
-Last updated: 2026-12-08
+File: components/chat.tsx, components/code-viewer.tsx, components/chat-sidebar.tsx
+Last updated: 2026-12-12
 
 | Property     | Class                                         |
 | ------------ | --------------------------------------------- |
@@ -29,7 +29,9 @@ Last updated: 2026-12-08
 | Spacing      | `h-12 px-4`                                   |
 | Icons, links | `text-muted-foreground hover:text-foreground` |
 
-**Pattern notes:** `h-12` on both, so the bars line up side by side.
+**Pattern notes:** `h-12` on every bar (chat, code viewer, chat sidebar), so they line up
+side by side. Icon-only buttons in a bar: `Button size="icon" variant="ghost"` with an
+`aria-label`.
 
 ### List with links
 
@@ -81,3 +83,37 @@ Last updated: 2026-12-08
 | Inline       | `rounded bg-muted px-1`                  |
 | Block        | `rounded-lg bg-muted p-3`                |
 | Line numbers | `text-muted-foreground pr-4 select-none` |
+
+### Side panel
+
+File: components/chat-sidebar.tsx, components/code-viewer.tsx
+Last updated: 2026-12-12
+
+| Property   | Class                                                         |
+| ---------- | ------------------------------------------------------------- |
+| Background | `bg-background`                                               |
+| Border     | `md:border-r` (left panel), `md:border-l` (right panel)       |
+| Phone      | covers the page: `fixed inset-0`, `z-20` sidebar, `z-10` code |
+| Header     | Page header bar (`h-12 border-b px-4`)                        |
+| Shadow     | none                                                          |
+
+**Pattern notes:** beside the chat from `md` up; on a phone it covers the chat and
+has a ghost icon `X` button (`md:hidden`) to close it.
+
+### Nav list (chat sidebar)
+
+File: components/chat-sidebar.tsx
+Last updated: 2026-12-12
+
+| Property       | Class                                                       |
+| -------------- | ----------------------------------------------------------- |
+| Container      | `p-2 text-sm`, items `gap-1`                                |
+| Item           | `block truncate rounded-lg px-3 py-2`                       |
+| Hover          | `hover:bg-muted`                                            |
+| Current item   | `aria-current="page"` → `bg-muted font-medium`              |
+| Empty, status  | `p-2 text-muted-foreground`; error `p-2 text-destructive`   |
+| Primary action | `Link` styled with `buttonVariants({ variant: "outline" })` |
+
+**Pattern notes:** the current item is marked with `aria-current`, not a class toggle,
+so screen readers also know which chat is open. Unlike the boxed "List with links" on
+the home page (`divide-y border`), a nav list has no borders.

@@ -15,13 +15,17 @@ export type Answer = {
   text: string;
   stopped_by: "answer" | "step_limit" | "token_budget";
   citations: Record<string, Citation>; // by label: "c1" -> the code
-  unknown_citations: string[];
 };
 
 export type AskError = { message: string; retryable: boolean };
 
-// The four events the backend sends (to_sse and error_event in backend/main.py)
+// The events the backend sends (ask, to_sse and error_event in backend/main.py)
 type AskEvent =
+  | {
+      // First, always: which chat the question was saved in
+      event: "started";
+      data: { conversation_id: string };
+    }
   | {
       event: "tool_call";
       // A string when the LLM wrote broken JSON
@@ -34,19 +38,21 @@ type AskEvent =
   | { event: "answer"; data: Answer }
   | { event: "error"; data: AskError };
 
-/** Ask a question; yields the backend's events as they arrive. Aborting the signal
- * closes the connection, which makes the backend stop the agent. */
+/** Ask a question in a chat (null: start a new one); yields the backend's events as
+ * they arrive. Aborting the signal closes the connection, which makes the backend
+ * stop the agent. */
 export async function* ask(
   owner: string,
   name: string,
   question: string,
+  conversationId: string | null,
   signal: AbortSignal,
 ): AsyncGenerator<AskEvent> {
   // fetch, not axios: fetch gives us the response body while it is still arriving
   const response = await fetch(`${API_URL}/repos/${owner}/${name}/ask`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, conversation_id: conversationId }),
     signal,
   });
 
@@ -85,13 +91,15 @@ export type Step = {
   note: string;
 };
 
-/** One question and everything that came back for it. */
+/** One question and everything that came back for it. Also the shape of a saved
+ * message (MessageResponse in backend/schemas.py), where answer and error are null. */
 export type Message = {
+  id: string;
   question: string;
   status: "running" | "done" | "stopped" | "failed";
   steps: Step[];
-  answer?: Answer;
-  error?: AskError;
+  answer?: Answer | null;
+  error?: AskError | null;
 };
 
 /** The message after one more event. Returns a new object instead of changing the

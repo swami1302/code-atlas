@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from "axios";
+import type { Message } from "@/lib/ask";
 
 // Normal JSON calls to the backend. The streaming one is in ask.ts.
 
@@ -35,6 +36,25 @@ export async function getRepo(owner: string, name: string) {
 
 export async function addRepo(url: string) {
   const response = await api.post<ApiResponse<Repo>>("/repos", { url });
+  return response.data.data;
+}
+
+// Same shape as ConversationResponse in backend/schemas.py
+export type Conversation = { id: string; title: string; created_at: string };
+
+/** A repo's chats, newest first: the sidebar. */
+export async function listConversations(owner: string, name: string) {
+  const response = await api.get<ApiResponse<Conversation[]>>(
+    `/repos/${owner}/${name}/conversations`,
+  );
+  return response.data.data;
+}
+
+/** A saved chat's messages, oldest first. */
+export async function getMessages(conversationId: string) {
+  const response = await api.get<ApiResponse<Message[]>>(
+    `/conversations/${conversationId}/messages`,
+  );
   return response.data.data;
 }
 

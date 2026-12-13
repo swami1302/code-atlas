@@ -3,7 +3,7 @@ import inspect
 import json
 import re
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -41,6 +41,8 @@ Rules:
   supports, like [c3]. Use only labels you were given.
 - A label is the [cN] before a snippet's file path, never a line number. To
   point at a line, cite the snippet that contains it.
+- Earlier questions and answers only tell you what the user means, like what "it"
+  refers to. They are not evidence: search again, even if they seem to answer it.
 - If the tools don't show the answer, say what you couldn't find. Never fill
   gaps with guesses.
 - If snippets disagree, say so instead of picking one.
@@ -79,6 +81,7 @@ class ToolDone:
     name: str
     labels: list[str]  # the labels its snippets got, e.g. ["c1", "c2"]
     note: str
+    snippets: list[tools.Snippet]  # one per label, for the tool call log
 
 
 @dataclass
@@ -92,6 +95,12 @@ class Answer:
 
 # [c3] or [c3, c5]
 CITATION = re.compile(r"\[(c\d+(?:,\s*c\d+)*)\]")
+
+
+def strip_citations(text: str) -> str:
+    """An earlier answer without its labels. Every question starts again at c1, so an
+    old [c1] would look like it points at the new question's first snippet."""
+    return re.sub(r"\s*" + CITATION.pattern, "", text)
 
 
 class Evidence:
@@ -144,8 +153,13 @@ async def call_tool(snapshot_id: UUID, name: str, arguments: str) -> tools.ToolR
 
 
 async def run_agent(
-    snapshot_id: UUID, question: str, single_shot: bool = False
+    snapshot_id: UUID,
+    question: str,
+    single_shot: bool = False,
+    history: Sequence[tuple[str, str]] = (),
 ) -> AsyncIterator[ToolCall | ToolDone | Answer]:
+    """Answer a question, yielding what happens on the way. history is the chat so far:
+    (question, answer) pairs, oldest first."""
     owner, name, sha = await get_snapshot_ref(snapshot_id)
     evidence = Evidence()
     messages = [
@@ -154,6 +168,11 @@ async def run_agent(
             "content": SYSTEM_PROMPT.format(repo=f"{owner}/{name}", sha=sha[:7]),
         }
     ]
+    # The LLM remembers nothing between calls: its memory is what we send. Only the
+    # words of the chat, not the tool results, to keep it small.
+    for old_question, old_answer in history:
+        messages.append({"role": "user", "content": old_question})
+        messages.append({"role": "assistant", "content": strip_citations(old_answer)})
 
     def answer(text: str | None, stopped_by: str) -> Answer:
         citations, unknown = evidence.check(text or "")
@@ -165,7 +184,7 @@ async def run_agent(
         yield ToolCall("search_code", json.dumps({"query": question}))
         result = await tools.search_code(snapshot_id, question)
         labels = evidence.add(result.snippets)
-        yield ToolDone("search_code", labels, result.note)
+        yield ToolDone("search_code", labels, result.note, result.snippets)
         snippets = tools.format_result(result, labels)
         messages.append(
             {"role": "user", "content": f"{snippets}\n\nQuestion: {question}"}
@@ -204,7 +223,7 @@ async def run_agent(
         )
         for call, result in zip(calls, results, strict=True):
             labels = evidence.add(result.snippets)
-            yield ToolDone(call.function.name, labels, result.note)
+            yield ToolDone(call.function.name, labels, result.note, result.snippets)
             # tool_call_id: which call this result answers
             messages.append(
                 {
@@ -256,6 +275,7 @@ if __name__ == "__main__":
     assert evidence.add([b, a]) == ["c2", "c1"]  # seen before: same labels
     known, unknown = evidence.check("Uses x [c1] and y [c2, c9]. Again [c1].")
     assert list(known) == ["c1", "c2"] and unknown == ["c9"]
+    assert strip_citations("Uses x [c1], y [c2, c9]. `a[0]`") == "Uses x, y. `a[0]`"
 
     # Ask a question, calls the real LLM, API and DB:
     # python agent.py owner/name "question" [--single-shot]

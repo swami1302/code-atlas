@@ -1,7 +1,8 @@
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 # API request/response shapes (JSON). Database tables live in models.py.
 
@@ -25,6 +26,8 @@ class AskRequest(BaseModel):
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
     ]
+    # The chat to add this question to; none starts a new chat
+    conversation_id: UUID | None = None
     # The baseline: one search with the question as written, then one LLM call
     single_shot: bool = False
 
@@ -38,3 +41,38 @@ class RepoResponse(BaseModel):
     commit_sha: str
     job_id: UUID
     state: str
+
+
+class ConversationResponse(BaseModel):
+    # Lets it be built straight from a Conversation row (reads its attributes)
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    created_at: datetime
+
+
+# An old chat's messages, in the shape the chat UI already draws (frontend/lib/ask.ts)
+
+
+class StepResponse(BaseModel):
+    name: str
+    arguments: dict[str, Any] | str
+    done: bool = True  # saved steps are always finished
+    labels: list[str]
+    note: str
+
+
+class AnswerResponse(BaseModel):
+    text: str
+    stopped_by: str
+    citations: dict[str, dict[str, Any]]
+
+
+class MessageResponse(BaseModel):
+    id: UUID
+    question: str
+    status: str
+    steps: list[StepResponse]
+    answer: AnswerResponse | None  # only when done
+    error: dict[str, Any] | None  # only when failed
