@@ -2,6 +2,7 @@ import json
 import logging
 from collections import defaultdict
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from errors import register_error_handlers
 from github import RepoError, resolve_repo
 from jobs import enqueue_index
 from log import setup_logging
+from mcp_server import mcp
 from models import (
     Conversation,
     IndexJob,
@@ -45,8 +47,22 @@ from schemas import (
 setup_logging("api")
 logger = logging.getLogger(__name__)
 
-app = FastAPI()
+
+# Runs around the app's whole life. The MCP server's session manager must be running
+# before /mcp gets a request; a mounted app's own lifespan is never run, so ours runs it.
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
 register_error_handlers(app)
+# The MCP server (mcp_server.py): the agent's tools for MCP clients, at /mcp. A
+# route, not app.mount("/mcp"): a mount answers /mcp with a redirect to /mcp/, which
+# some MCP clients don't follow. The path reaches the MCP app unchanged, and its own
+# endpoint is /mcp too.
+app.add_route("/mcp", mcp.streamable_http_app(), include_in_schema=False)
 # Lets the frontend's pages read our responses: to a browser, port 3000 and port 8000
 # are different sites. It only adds headers, so the SSE stream is not buffered.
 app.add_middleware(

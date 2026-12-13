@@ -9,9 +9,12 @@ GITHUB_API = "https://api.github.com"
 # Protects the worker's disk and memory from huge repositories
 MAX_TARBALL_BYTES = 200_000_000
 
-# https://github.com/owner/repo, optionally with www., .git or a trailing slash
+# owner/repo, alone or after https://github.com/ (www. and the scheme optional) or
+# git@github.com: (SSH, as `git remote get-url origin` prints it); .git and a
+# trailing slash optional. Owners can't contain dots, so gitlab.com/a/b never matches.
 GITHUB_URL = re.compile(
-    r"^https?://(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$"
+    r"^(?:(?:https?://)?(?:www\.)?github\.com/|git@github\.com:)?"
+    r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$"
 )
 
 
@@ -96,7 +99,14 @@ if __name__ == "__main__":
         "code-atlas",
     )
     assert parse_github_url("https://github.com/a-b/my.repo.git/") == ("a-b", "my.repo")
-    for bad in ["https://gitlab.com/a/b", "https://github.com/a", "github.com/a/b"]:
+    for url in ["a/b", "github.com/a/b", "git@github.com:a/b.git"]:
+        assert parse_github_url(url) == ("a", "b"), url
+    for bad in [
+        "https://gitlab.com/a/b",
+        "gitlab.com/a/b",
+        "https://github.com/a",
+        "a/b/c",
+    ]:
         try:
             parse_github_url(bad)
             raise AssertionError(f"accepted {bad}")

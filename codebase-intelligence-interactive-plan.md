@@ -267,6 +267,21 @@ can be inspected.
 -   [ ] Expose the same three tools as an MCP server (official `mcp`
     Python SDK, mounted in FastAPI). Public repositories only; test it
     from Claude Code or Claude Desktop.
+-   [ ] Caching for MCP calls (deferred: do it at hosting, Phases 6--7,
+    when real traffic shows where the time goes). Each MCP call takes
+    1.8--3.4s today, mostly round trips to Neon: one query to find the
+    repo's snapshot, then the tool's own query.
+    -   Repo to snapshot (`"owner/name"` to `(snapshot_id, header)`):
+        the sure win, since every call does this lookup. A plain dict in
+        the backend process with a 60s TTL (no Redis: Upstash is a
+        network round trip too). The TTL picks up a newly indexed commit
+        by itself; cache successes only, so "still indexing" is
+        re-checked every call.
+    -   Query embeddings and tool results: only if the `MCP ...` log
+        lines show the same queries or file ranges repeating. Then cache
+        `(snapshot_id, tool, args)` to the result text in Redis
+        (cache-aside, shared across instances). Never stale: a snapshot
+        never changes, and a new commit is a new snapshot id.
 -   [ ] Add tests for citation mapping, missing evidence, retrieval
     boundaries, and the step limit.
 
