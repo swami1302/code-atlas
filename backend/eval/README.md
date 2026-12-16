@@ -28,7 +28,7 @@ Search scores use the 22 answerable questions and no chat LLM.
 docker compose exec backend python -m eval.run_retrieval workflow_automation "what changed"
 ```
 
-The repository must be indexed at the dataset's commit. The run saves its settings, scores and every ranked list to `results/`.
+The repository must be indexed at the dataset's commit. The run saves its settings, scores and every ranked list to `results/`. A number at the end (`"half weight" 0.5`) changes how much keyword ranks count in the fusion, for that run only.
 
 Answers, from all three strategies:
 
@@ -88,7 +88,35 @@ Hybrid now matches vector search overall, but doesn't beat it. By question type,
 
 **Decision:** keep hybrid with the fix. It is no worse overall, and keyword search should help more with exact names, which these questions mostly avoid. The agent comparison will test that, because the agent writes its own queries.
 
-**Not tried yet:** weighting RRF towards vector, length normalisation in `ts_rank`, BM25, a reranker.
+### 3. BM25 instead of `ts_rank`, and half weight for keyword (2026-12-16)
+
+BM25 fixes both weaknesses of `ts_rank` named in experiment 1: it knows which words are rare, and it adjusts for chunk length. It ran inside Postgres, with Neon's `lakebase_text` extension. Each ranking was tested with keyword ranks counting as much as vector ranks in RRF (equal), and half as much (half).
+
+**Rule, set before the BM25 runs:** keep BM25 only if hybrid Recall@5 beats the best `ts_rank` result by at least 0.04 (about one question), with no drop on single or multi questions.
+
+| Hybrid search | Recall@5 | Single | Multi | Recall@10 | Recall@20 | MRR |
+|---|---|---|---|---|---|---|
+| **`ts_rank`, equal (used by the app)** | 0.77 | 1.00 | 0.48 | 0.89 | 0.94 | 0.70 |
+| `ts_rank`, half | 0.75 | 1.00 | 0.45 | 0.89 | 0.92 | 0.74 |
+| BM25, equal | 0.75 | 1.00 | 0.45 | 0.88 | 0.94 | 0.70 |
+| BM25, half | 0.80 | 1.00 | 0.55 | 0.89 | 0.92 | 0.72 |
+
+Single and Multi are Recall@5. Keyword search on its own got worse:
+
+| Keyword search | Recall@5 | Recall@10 | Recall@20 | MRR |
+|---|---|---|---|---|
+| `ts_rank` | 0.61 | 0.64 | 0.70 | 0.46 |
+| BM25 | 0.44 | 0.59 | 0.69 | 0.41 |
+
+Runs, in the order of the first table: `retrieval-20261214-072020.json`, `retrieval-20261216-082728.json`, `retrieval-20261216-084544.json`, `retrieval-20261216-084713.json`
+
+**Why BM25 ranked lower:** in several questions the rare words were everyday phrasing, not the words the code uses. One asks about deleting "a normal step from the middle of a workflow". "normal" is in 4 of the 561 chunks, so a delete dialog containing it came first. The correct chunk shares only "delete" (35 chunks) and "workflow" (129) with the question, and fell from rank 2 to rank 11.
+
+**Decision:** keep `ts_rank` at equal weight. The best BM25 result gained 0.03, below the rule, and it came from three questions: two improved and one got worse. In one of the two, neither keyword ranking had the right code in its top 20; half weight only disturbed the vector results less. Half weight with `ts_rank` did not raise Recall@5.
+
+**Not shown:** that BM25 is worse in general. These questions mostly avoid the names used in the code, and exact names are where rare words should help.
+
+**Not tried yet:** length normalisation in `ts_rank`, a reranker.
 
 ## Limits
 

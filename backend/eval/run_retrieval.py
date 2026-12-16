@@ -16,6 +16,10 @@ from models import Chunk, RepoSnapshot
 # keyword search and the two fused (hybrid), with the same functions search_code uses.
 #
 #   docker compose exec backend python -m eval.run_retrieval workflow_automation "what changed"
+#
+# A number at the end tries another keyword weight in the fusion, for this run only:
+#
+#   ... -m eval.run_retrieval workflow_automation "half weight" 0.5
 
 EVAL_DIR = Path(__file__).parent
 KS = [5, 10, 20]
@@ -113,6 +117,7 @@ async def main(dataset_name: str, note: str) -> None:
         "embedding_model": embedding.MODEL_KEY,
         "candidates": retrieval.CANDIDATES,
         "rrf_k": retrieval.RRF_K,
+        "keyword_weight": retrieval.KEYWORD_WEIGHT,
         "ran_at": now.isoformat(),
     }
     out.write_text(
@@ -134,4 +139,6 @@ if __name__ == "__main__":
     check = score([miss, a, miss, miss, miss, b], labels)
     assert check == {"recall@5": 0.5, "recall@10": 1, "recall@20": 1, "mrr": 0.5}
 
+    if len(sys.argv) > 3:
+        retrieval.KEYWORD_WEIGHT = float(sys.argv[3])
     asyncio.run(main(sys.argv[1], sys.argv[2]))

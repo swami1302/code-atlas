@@ -21,6 +21,9 @@ CANDIDATES = 20
 # RRF's k (Cormack et al. 2009): damps the gap between rank 1 and rank 2, so one
 # side's top hit can't drown out a chunk both sides agree on
 RRF_K = 60
+# How much a keyword rank counts next to a vector rank in the fusion: 1 = the same,
+# 0.5 = half as much
+KEYWORD_WEIGHT = 1
 
 
 @dataclass
@@ -95,15 +98,15 @@ async def vector_search(
     return [row.id for row in sorted(rows, key=lambda row: row.distance)]
 
 
-def rrf(*rankings: list[UUID]) -> dict[UUID, float]:
-    """Reciprocal Rank Fusion: each ranking gives every chunk in it
-    1 / (RRF_K + rank), rank 1 being its best; a chunk's score is the sum over
-    all rankings. Ranks, not raw scores: cosine distance and ts_rank are on
+def rrf(vector_ids: list[UUID], keyword_ids: list[UUID]) -> dict[UUID, float]:
+    """Weighted Reciprocal Rank Fusion: each ranking gives every chunk in it
+    weight / (RRF_K + rank), rank 1 being its best; a chunk's score is the sum over
+    both rankings. Ranks, not raw scores: cosine distance and ts_rank are on
     different scales and can't be added."""
     scores = {}
-    for ranking in rankings:
+    for weight, ranking in [(1, vector_ids), (KEYWORD_WEIGHT, keyword_ids)]:
         for rank, id in enumerate(ranking, start=1):
-            scores[id] = scores.get(id, 0) + 1 / (RRF_K + rank)
+            scores[id] = scores.get(id, 0) + weight / (RRF_K + rank)
     return scores
 
 
@@ -162,7 +165,8 @@ if __name__ == "__main__":
     # Self-check for the fusion: a chunk both sides rank beats one side's top hit
     scores = rrf(["a", "b"], ["c", "b"])
     assert max(scores, key=scores.get) == "b"
-    assert scores["a"] == scores["c"] == 1 / (RRF_K + 1)
+    assert scores["a"] == 1 / (RRF_K + 1)
+    assert scores["c"] == KEYWORD_WEIGHT / (RRF_K + 1)
 
     # Search, calls the real API and DB:
     # python retrieval.py pallets/markupsafe "escape html"
