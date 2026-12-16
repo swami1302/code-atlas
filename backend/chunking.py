@@ -194,18 +194,19 @@ def pack(
     """Join consecutive row ranges into chunks of at most MAX_CHARS. A single unit
     over the cap (one very long line) becomes its own chunk: lines are never cut,
     so citations always point at whole lines."""
-    chunks = []
-    current = None  # (first row, last row) of the chunk being filled
+    ranges = []  # (first row, last row) of each chunk
     for first, last in units:
-        if current and size(lines, current[0], last) <= MAX_CHARS:
-            current = (current[0], last)
+        if ranges and size(lines, ranges[-1][0], last) <= MAX_CHARS:
+            ranges[-1] = (ranges[-1][0], last)
         else:
-            if current:
-                chunks.append(make(lines, *current, name, kind))
-            current = (first, last)
-    if current:
-        chunks.append(make(lines, *current, name, kind))
-    return chunks
+            ranges.append((first, last))
+    # A blank line after a line over the cap doesn't fit in that line's chunk and can
+    # end up in one of its own. There is nothing in it to search or cite: skip it.
+    return [
+        make(lines, start, end, name, kind)
+        for start, end in ranges
+        if any(line.strip() for line in lines[start : end + 1])
+    ]
 
 
 def size(lines: list[str], start: int, end: int) -> int:
@@ -329,6 +330,11 @@ class A { public function m() {} }
     assert embed_text("a.py", pieces[1]).startswith(
         "a.py > big\ndef big(\n    a,\n):\n"
     )
+    # Blank lines after a line over the cap: no chunk of their own, and no crash
+    long_line = "x = '" + "a" * MAX_CHARS + "'"
+    (only,) = chunk_file("python", f"{long_line}\n\n")
+    assert (only.start_line, only.end_line, only.content) == (1, 1, long_line)
+
     assert embed_text("README.md", Chunk(1, 1, "# Hi")) == "README.md\n# Hi"
 
     # Keyword text: both spellings of a name give the same words
