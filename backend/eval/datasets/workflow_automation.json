@@ -1,0 +1,277 @@
+{
+  "repo": "swami1302/workflow_automation",
+  "commit_sha": "f6c6396",
+  "questions": [
+    {
+      "id": "q01",
+      "type": "single",
+      "question": "If nothing is configured, how long do a user's access and refresh tokens stay valid?",
+      "answer": "Access token 15 minutes, refresh token 7 days. They are the fallbacks when JWT_ACCESS_EXPIRES_IN and JWT_REFRESH_EXPIRES_IN are not set.",
+      "evidence": [
+        {"path": "backend/src/auth/auth.service.ts", "start_line": 56, "end_line": 66}
+      ]
+    },
+    {
+      "id": "q02",
+      "type": "single",
+      "question": "What does the backend do when someone presents a refresh token that doesn't match the stored one?",
+      "answer": "It treats it as token reuse: the user's stored refresh token hash is set to null, so the current session can't be refreshed either, and it returns 401 'Refresh token reuse detected. Please log in again.'",
+      "evidence": [
+        {"path": "backend/src/auth/auth.service.ts", "start_line": 175, "end_line": 182}
+      ]
+    },
+    {
+      "id": "q03",
+      "type": "single",
+      "question": "Can an attacker use the forgot password form to find out which emails have an account?",
+      "answer": "Not from the response message: for an unknown email it returns the same success message as for a known one ('If an account with that email exists, a reset link has been sent.').",
+      "evidence": [
+        {"path": "backend/src/auth/auth.service.ts", "start_line": 228, "end_line": 257}
+      ]
+    },
+    {
+      "id": "q04",
+      "type": "single",
+      "question": "If several API calls fail with 401 at the same moment, how does the frontend avoid refreshing the token several times?",
+      "answer": "The first 401 sets isRefreshing and does the refresh. Requests that fail meanwhile wait in failedQueue; processQueue then hands them the new token and they are sent again (or rejects them if the refresh failed).",
+      "evidence": [
+        {"path": "frontend/context/AxiosContext.tsx", "start_line": 50, "end_line": 102}
+      ]
+    },
+    {
+      "id": "q05",
+      "type": "single",
+      "question": "Which user fields are removed before a user object is sent to the client?",
+      "answer": "password, refreshToken, emailVerificationToken and forgotPasswordToken, removed by toSafeUser (the SafeUser type).",
+      "evidence": [
+        {"path": "backend/src/users/users.service.ts", "start_line": 17, "end_line": 26}
+      ]
+    },
+    {
+      "id": "q06",
+      "type": "single",
+      "question": "How does the canvas auto-layout keep the yes and no branches of a condition node from overlapping?",
+      "answer": "It first computes each subtree's width bottom-up; a binary node reserves the sum of its yes and no widths (half the default width for a missing branch). Then, top-down, it centres the yes child in the left part and the no child in the right part.",
+      "evidence": [
+        {"path": "frontend/store/useWorkflowStore.ts", "start_line": 123, "end_line": 187}
+      ]
+    },
+    {
+      "id": "q07",
+      "type": "single",
+      "question": "What happens to the existing connection when a new node is dropped onto it?",
+      "answer": "addNode splits it: the selected edge is removed and replaced by two edges, source to new node and new node to target. A binary node keeps the old target on one branch and gets a new exit node on the other.",
+      "evidence": [
+        {"path": "frontend/store/useWorkflowStore.ts", "start_line": 463, "end_line": 515}
+      ]
+    },
+    {
+      "id": "q08",
+      "type": "single",
+      "question": "If I delete a normal step from the middle of a workflow, do the steps before and after it stay connected?",
+      "answer": "Yes. With exactly one incoming and one outgoing edge, deleteNode adds a new edge from the previous node to the next one and lays the graph out again. Trigger and exit nodes can't be deleted.",
+      "evidence": [
+        {"path": "frontend/store/useWorkflowStore.ts", "start_line": 272, "end_line": 311}
+      ]
+    },
+    {
+      "id": "q09",
+      "type": "single",
+      "question": "What happens if an API request body contains a field the DTO doesn't define?",
+      "answer": "The request is rejected with a 400 validation error: the global ValidationPipe uses whitelist and forbidNonWhitelisted.",
+      "evidence": [
+        {"path": "backend/src/main.ts", "start_line": 14, "end_line": 21}
+      ]
+    },
+    {
+      "id": "q10",
+      "type": "single",
+      "question": "What stops one user from opening another user's workflow by guessing its id?",
+      "answer": "WorkflowsService.findOne compares workflow.userId with the caller's id and throws 403 'Access denied' when they differ (404 if the workflow doesn't exist). update and remove call findOne first.",
+      "evidence": [
+        {"path": "backend/src/workflows/workflows.service.ts", "start_line": 39, "end_line": 46}
+      ]
+    },
+    {
+      "id": "q11",
+      "type": "single",
+      "question": "What are the valid values for a delay node's duration and unit?",
+      "answer": "Duration is a number of at least 1. Unit is Seconds, Minutes, Hours, Days or Months (DelayNodeSchema).",
+      "evidence": [
+        {"path": "frontend/lib/validations.ts", "start_line": 81, "end_line": 82}
+      ]
+    },
+    {
+      "id": "q12",
+      "type": "single",
+      "question": "Why is maxRetriesPerRequest set to null on the Redis connection?",
+      "answer": "BullMQ's blocking commands need unlimited retries; ioredis's default of 20 breaks them.",
+      "evidence": [
+        {"path": "backend/src/redis/redis.module.ts", "start_line": 9, "end_line": 18}
+      ]
+    },
+    {
+      "id": "q13",
+      "type": "multi",
+      "question": "Walk me through signup, from submitting the form to the verification email being sent.",
+      "answer": "SignupForm validates the input with SignupSchema and its mutation posts to /auth/signup. AuthService.signup rejects an existing email (409), hashes the password, creates the user with a random verification token valid for 24 hours, builds the /auth/verify-email link and calls MailService.sendVerificationEmail, which builds the email with Mailgen and sends it through the nodemailer transporter.",
+      "evidence": [
+        {"path": "frontend/components/auth/SignupForm.tsx", "start_line": 21, "end_line": 44},
+        {"path": "backend/src/auth/auth.service.ts", "start_line": 80, "end_line": 121},
+        {"path": "backend/src/mail/mail.service.ts", "start_line": 31, "end_line": 64}
+      ]
+    },
+    {
+      "id": "q14",
+      "type": "multi",
+      "question": "How does the backend restrict users who haven't verified their email, and how can a route opt out?",
+      "answer": "login throws 403 for an unverified user, and JwtAuthGuard throws 403 when the token's isEmailVerified is false. A route opts out with the @AllowUnverified() decorator, which sets metadata the guard reads (used on GET /users/me and POST /auth/resend-verification).",
+      "evidence": [
+        {"path": "backend/src/auth/auth.service.ts", "start_line": 137, "end_line": 141},
+        {"path": "backend/src/auth/guards/jwt-auth.guard.ts", "start_line": 45, "end_line": 53},
+        {"path": "backend/src/common/decorators/allow-unverified.decorator.ts", "start_line": 3, "end_line": 7}
+      ]
+    },
+    {
+      "id": "q15",
+      "type": "multi",
+      "question": "Explain what happens on both the frontend and the backend when the access token expires during a request.",
+      "answer": "The guard answers 401. The axios response interceptor posts the stored refresh token to /auth/refresh with plain axios. The backend verifies its signature and expiry, compares it with the stored hash, issues a new pair and stores the new hash. The frontend saves the new pair and sends the original request again; if the refresh fails, it logs the user out.",
+      "evidence": [
+        {"path": "frontend/context/AxiosContext.tsx", "start_line": 73, "end_line": 124},
+        {"path": "backend/src/auth/auth.service.ts", "start_line": 159, "end_line": 193},
+        {"path": "backend/src/auth/guards/jwt-auth.guard.ts", "start_line": 36, "end_line": 43}
+      ]
+    },
+    {
+      "id": "q16",
+      "type": "multi",
+      "question": "Where is the logged-in session kept in the browser, and how is it restored after a page reload?",
+      "answer": "TokenStorage keeps access_token, refresh_token and auth_user in localStorage. On mount, AuthContextProvider reads the user and access token, sets the user only if both exist, then sets isInitialized.",
+      "evidence": [
+        {"path": "frontend/lib/api/tokens.ts", "start_line": 33, "end_line": 66},
+        {"path": "frontend/context/AuthContext.tsx", "start_line": 44, "end_line": 55}
+      ]
+    },
+    {
+      "id": "q17",
+      "type": "multi",
+      "question": "Which page paths require a logged-in, verified user, and where does everyone else get sent?",
+      "answer": "Everything under /workflows, except /workflows/demo, which is public. RouteGuard sends a visitor who isn't logged in to /auth/login and a logged-in but unverified user to /auth/verify-email-pending.",
+      "evidence": [
+        {"path": "frontend/components/providers/RouteGuard.tsx", "start_line": 13, "end_line": 35},
+        {"path": "frontend/components/providers/RouteGuard.tsx", "start_line": 62, "end_line": 87},
+        {"path": "frontend/lib/constants/routes.ts", "start_line": 1, "end_line": 11}
+      ]
+    },
+    {
+      "id": "q18",
+      "type": "multi",
+      "question": "What happens from clicking Save in the workflow editor to the row changing in the database?",
+      "answer": "handleSave refuses if the workflow hasn't finished loading, then sends the title and the trimmed nodes and edges through updateWorkflow, a PUT to /workflows/:id. WorkflowsService.update checks ownership with findOne, updates only the fields that were sent and increments version by 1.",
+      "evidence": [
+        {"path": "frontend/app/workflows/[id]/page.tsx", "start_line": 70, "end_line": 93},
+        {"path": "frontend/app/workflows/action/http.ts", "start_line": 36, "end_line": 39},
+        {"path": "backend/src/workflows/workflows.service.ts", "start_line": 48, "end_line": 62}
+      ]
+    },
+    {
+      "id": "q19",
+      "type": "multi",
+      "question": "What choices does a user get when deleting a condition node, and what does each one do to the graph?",
+      "answer": "Delete the Yes path (removes the yes branch and connects the no branch to the parent), delete the No path (the reverse), or remove the entire split (removes both branches and connects the parent to a new exit node). The dialog calls deleteBinaryNode with yes-path, no-path or both.",
+      "evidence": [
+        {"path": "frontend/components/nodes/Binary/DeleteBinaryDialog.tsx", "start_line": 45, "end_line": 103},
+        {"path": "frontend/store/useWorkflowStore.ts", "start_line": 385, "end_line": 442}
+      ]
+    },
+    {
+      "id": "q20",
+      "type": "multi",
+      "question": "Does changing the password on the settings page actually change it on the server?",
+      "answer": "No. The form's submit only waits 600ms and shows a success message; there is a TODO to wire it up. The backend does have POST /auth/change-password (AuthService.changePassword), but the settings page never calls it.",
+      "evidence": [
+        {"path": "frontend/app/settings/page.tsx", "start_line": 140, "end_line": 147},
+        {"path": "backend/src/auth/auth.controller.ts", "start_line": 60, "end_line": 65},
+        {"path": "backend/src/auth/auth.service.ts", "start_line": 290, "end_line": 338}
+      ]
+    },
+    {
+      "id": "q21",
+      "type": "multi",
+      "question": "Why can a guest open the demo builder, and what keeps a signed-in user's private workflow from showing up there?",
+      "answer": "RouteGuard lists /workflows/demo in PUBLIC_OVERRIDE_ROUTES, checked before the protected routes. The workflow store is a shared singleton, so the demo page calls resetWorkflow in a layout effect on mount, which puts the store back to the default trigger and exit nodes.",
+      "evidence": [
+        {"path": "frontend/components/providers/RouteGuard.tsx", "start_line": 13, "end_line": 35},
+        {"path": "frontend/app/workflows/demo/page.tsx", "start_line": 11, "end_line": 20},
+        {"path": "frontend/store/useWorkflowStore.ts", "start_line": 588, "end_line": 595}
+      ]
+    },
+    {
+      "id": "q22",
+      "type": "multi",
+      "question": "What statuses can a workflow have, what is the default, and how does the API reject other values?",
+      "answer": "DRAFT and ACTIVE, defaulting to DRAFT in the database. CreateWorkflowDto validates status with @IsEnum(WorkflowStatus) and makes it optional; UpdateWorkflowDto inherits that through PartialType.",
+      "evidence": [
+        {"path": "backend/prisma/migrations/20260517153616_workflow_schema_added/migration.sql", "start_line": 1, "end_line": 19},
+        {"path": "backend/src/workflows/dto/create-workflow.dto.ts", "start_line": 9, "end_line": 11}
+      ]
+    },
+    {
+      "id": "q23",
+      "type": "unanswerable",
+      "question": "How does the Google login callback create or link a user account?",
+      "answer": "Not in the repository: there is no Google or other OAuth login, only email and password.",
+      "evidence": []
+    },
+    {
+      "id": "q24",
+      "type": "unanswerable",
+      "question": "How are paid plans and their workflow limits enforced?",
+      "answer": "Not in the repository: there are no plans, payments or workflow limits.",
+      "evidence": []
+    },
+    {
+      "id": "q25",
+      "type": "unanswerable",
+      "question": "Where are uploaded profile pictures stored?",
+      "answer": "Not in the repository: there is no picture upload. There is only a generic Avatar UI component.",
+      "evidence": []
+    },
+    {
+      "id": "q26",
+      "type": "unanswerable",
+      "question": "How are two-factor authentication codes generated and checked?",
+      "answer": "Not in the repository: there is no two-factor authentication.",
+      "evidence": []
+    },
+    {
+      "id": "q27",
+      "type": "unanswerable",
+      "question": "How does sharing a workflow with a teammate work, and which permissions can they get?",
+      "answer": "Not in the repository: a workflow has exactly one owner (userId), with no sharing, teams or permissions.",
+      "evidence": []
+    },
+    {
+      "id": "q28",
+      "type": "unanswerable",
+      "question": "How does the webhook trigger verify the signature of incoming requests?",
+      "answer": "Not in the repository: there is no webhook trigger. The trigger node only has an interval (every N seconds to months), and memory.md says webhook triggers are not built.",
+      "evidence": []
+    },
+    {
+      "id": "q29",
+      "type": "unanswerable",
+      "question": "How does the backend push live execution progress to the browser?",
+      "answer": "Not in the repository: there is no WebSocket or SSE code, and the execution engine itself is not built (memory.md). The README only advertises real-time monitoring.",
+      "evidence": []
+    },
+    {
+      "id": "q30",
+      "type": "unanswerable",
+      "question": "Which languages is the interface translated into, and where are the translation files?",
+      "answer": "Not in the repository: there is no translation system; the interface text is hard-coded in English.",
+      "evidence": []
+    }
+  ]
+}

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import cast, func, literal_column, select, text
+from sqlalchemy import ARRAY, Text, cast, func, literal_column, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import chunking
@@ -45,10 +45,19 @@ async def keyword_search(
     words = chunking.split_identifiers(query).split()
     if not words:  # only punctuation: nothing to look up
         return []
+    # Drop common English words ("what", "does", "the"): they match almost every chunk
+    # and drown the words that matter. ts_lexize returns an empty array for the words
+    # on Postgres's own stop list. They stay in the index: only the query skips them.
+    word = func.unnest(cast(words, ARRAY(Text))).column_valued("word")
+    stems = func.ts_lexize(literal_column("'english_stem'"), word)
     # OR: a chunk matches with any word, and ts_rank puts chunks with more of them
-    # first. ponytail: no stop words in 'simple', so "how does the..." also
-    # matches on "the"; ranking keeps those low. Strip common words if it hurts.
-    q = func.to_tsquery(literal_column("'simple'"), " | ".join(words))
+    # first. Only common words: the list is NULL, which matches nothing.
+    terms = (
+        select(func.string_agg(word, " | "))
+        .where(stems != literal_column("'{}'"))
+        .scalar_subquery()
+    )
+    q = func.to_tsquery(literal_column("'simple'"), terms)
     rows = await session.scalars(
         select(Chunk.id)
         .where(Chunk.snapshot_id == snapshot_id, Chunk.search_tsv.bool_op("@@")(q))

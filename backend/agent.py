@@ -3,11 +3,12 @@ import inspect
 import json
 import re
 import sys
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
 from openai import AsyncOpenAI
+from openai.types.chat import ChatCompletionMessage
 
 import retrieval
 import tools
@@ -91,6 +92,10 @@ class Answer:
     commit_sha: str
     citations: dict[str, tools.Snippet]  # label -> what it points to
     unknown_citations: list[str]  # labels the LLM cited but was never given
+    # Summed over every LLM call of the question. Input is what we sent, including
+    # the conversation resent at each step; the rest of the total is the LLM's output
+    input_tokens: int
+    total_tokens: int
 
 
 # [c3] or [c3, c5]
@@ -136,10 +141,13 @@ class Evidence:
         return known, [label for label in cited if label not in self.snippets]
 
 
-async def call_tool(snapshot_id: UUID, name: str, arguments: str) -> tools.ToolResult:
+async def call_tool(
+    snapshot_id: UUID, name: str, arguments: str, allowed: Collection[str]
+) -> tools.ToolResult:
     """Run one tool call. Mistakes in the call itself (unknown tool, bad JSON,
-    wrong parameters) go back to the LLM as a note so it can fix them."""
-    function = tools.FUNCTIONS.get(name)
+    wrong parameters) go back to the LLM as a note so it can fix them. A tool this
+    run doesn't offer counts as unknown, even though the function exists."""
+    function = tools.FUNCTIONS.get(name) if name in allowed else None
     if function is None:
         return tools.ToolResult(note=f"Error: unknown tool {name!r}")
     try:
@@ -157,15 +165,18 @@ async def run_agent(
     question: str,
     single_shot: bool = False,
     history: Sequence[tuple[str, str]] = (),
+    system_prompt: str = SYSTEM_PROMPT,
+    tool_names: Collection[str] = tuple(tools.FUNCTIONS),
 ) -> AsyncIterator[ToolCall | ToolDone | Answer]:
     """Answer a question, yielding what happens on the way. history is the chat so far:
-    (question, answer) pairs, oldest first."""
+    (question, answer) pairs, oldest first. The app uses the default system_prompt and
+    tool_names; the evaluation passes others to compare strategies in the same loop."""
     owner, name, sha = await get_snapshot_ref(snapshot_id)
     evidence = Evidence()
     messages = [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT.format(repo=f"{owner}/{name}", sha=sha[:7]),
+            "content": system_prompt.format(repo=f"{owner}/{name}", sha=sha[:7]),
         }
     ]
     # The LLM remembers nothing between calls: its memory is what we send. Only the
@@ -174,9 +185,32 @@ async def run_agent(
         messages.append({"role": "user", "content": old_question})
         messages.append({"role": "assistant", "content": strip_citations(old_answer)})
 
+    offered = [t for t in tools.TOOLS if t["function"]["name"] in tool_names]
+    input_tokens = total_tokens = 0
+
+    async def ask_llm(**options) -> ChatCompletionMessage:
+        """Send the conversation so far. Every LLM call goes through here, so none is
+        missing from the token counts."""
+        nonlocal input_tokens, total_tokens
+        response = await client.chat.completions.create(
+            model=settings.llm_model, messages=messages, **options
+        )
+        if response.usage:
+            input_tokens += response.usage.prompt_tokens
+            total_tokens += response.usage.total_tokens
+        return response.choices[0].message
+
     def answer(text: str | None, stopped_by: str) -> Answer:
         citations, unknown = evidence.check(text or "")
-        return Answer(text or "", stopped_by, sha, citations, unknown)
+        return Answer(
+            text or "",
+            stopped_by,
+            sha,
+            citations,
+            unknown,
+            input_tokens,
+            total_tokens,
+        )
 
     if single_shot:
         # The baseline: search once with the user's own words, then one LLM call
@@ -189,21 +223,14 @@ async def run_agent(
         messages.append(
             {"role": "user", "content": f"{snippets}\n\nQuestion: {question}"}
         )
-        response = await client.chat.completions.create(
-            model=settings.llm_model, messages=messages
-        )
-        yield answer(response.choices[0].message.content, "answer")
+        message = await ask_llm()
+        yield answer(message.content, "answer")
         return
 
     messages.append({"role": "user", "content": question})
-    tokens = 0
     stopped_by = "step_limit"  # unless the loop ends earlier
     for _ in range(MAX_STEPS):
-        response = await client.chat.completions.create(
-            model=settings.llm_model, messages=messages, tools=tools.TOOLS
-        )
-        tokens += response.usage.total_tokens if response.usage else 0
-        message = response.choices[0].message
+        message = await ask_llm(tools=offered)
         if not message.tool_calls:  # the LLM wrote text: that is the answer
             yield answer(message.content, "answer")
             return
@@ -217,7 +244,9 @@ async def run_agent(
         # Several calls in one reply run at the same time
         results = await asyncio.gather(
             *(
-                call_tool(snapshot_id, c.function.name, c.function.arguments)
+                call_tool(
+                    snapshot_id, c.function.name, c.function.arguments, tool_names
+                )
                 for c in calls
             )
         )
@@ -232,19 +261,15 @@ async def run_agent(
                     "content": tools.format_result(result, labels),
                 }
             )
-        if tokens > TOKEN_BUDGET:
+        if total_tokens > TOKEN_BUDGET:
             stopped_by = "token_budget"
             break
 
     # A limit was hit: answer with what was found instead of failing
     messages.append({"role": "user", "content": FINAL_PROMPT})
-    response = await client.chat.completions.create(
-        model=settings.llm_model,
-        messages=messages,
-        tools=tools.TOOLS,
-        tool_choice="none",  # text only, no more tool calls
-    )
-    yield answer(response.choices[0].message.content, stopped_by)
+    # "none": text only, no more tool calls
+    message = await ask_llm(tools=offered, tool_choice="none")
+    yield answer(message.content, stopped_by)
 
 
 async def main(repo: str, question: str, *flags: str) -> None:
@@ -260,6 +285,7 @@ async def main(repo: str, question: str, *flags: str) -> None:
                 print(f"  ← {', '.join(labels) or 'no snippets'}  {note}".rstrip())
             case Answer() as a:
                 print(f"\n{a.text}\n\nstopped by: {a.stopped_by}")
+                print(f"tokens: {a.total_tokens} ({a.input_tokens} input)")
                 for label, s in a.citations.items():
                     print(f"  [{label}] {s.path}:{s.start_line}-{s.end_line}")
                 if a.unknown_citations:

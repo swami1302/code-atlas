@@ -8,7 +8,19 @@ Example questions:
 - Explain this project to a new developer.
 - What does this function do, and where is it used?
 
-> **Status:** Phase 0 (foundation) complete. The app does not answer questions yet.
+> **Status:** Phases 0 to 2 work: index a public repository, ask questions in the web app and get cited answers, or use the same search tools from an MCP client. Phase 3 (evaluation) is in progress.
+
+## Evaluation
+
+How often the search finds the right code, on 22 questions labelled with file and line ranges:
+
+| Search | Recall@5 | Recall@10 | MRR |
+|---|---|---|---|
+| Vector only | 0.77 | 0.89 | 0.71 |
+| Keyword only | 0.61 | 0.64 | 0.46 |
+| Hybrid (used by the app) | 0.77 | 0.89 | 0.70 |
+
+The first run showed hybrid search *losing* to vector search (Recall@5 0.65): common words like "what" and "the" filled the keyword results with noise. Removing them from the query brought it to 0.77. This is one small benchmark on one repository. Method, every experiment and limits: [backend/eval/README.md](backend/eval/README.md).
 
 ## Tech stack
 
@@ -120,8 +132,8 @@ On every `git commit`, lint-staged runs on the staged files only, re-stages any 
 ## Roadmap
 
 - [x] **Phase 0: Foundation.** Docker setup, Neon and Upstash connections, Alembic migrations, code-quality tooling.
-- [ ] **Phase 1: Repository ingestion.** Clone public repositories, parse code with Tree-sitter, chunk and embed it.
-- [ ] **Phase 2: First working RAG chat.** Hybrid search (vector + keyword) and answers with file and line citations.
+- [x] **Phase 1: Repository ingestion.** Download public repositories, parse code with Tree-sitter, chunk and embed it.
+- [x] **Phase 2: First working RAG chat.** Hybrid search (vector + keyword), an agent that answers with file and line citations, and an MCP server. Automated tests are still to do.
 - [ ] **Phase 3: RAG evaluation.** A benchmark dataset and published retrieval and answer quality metrics.
 - [ ] **Phase 4: Authentication and private repositories.** GitHub OAuth and repository-level access control.
 - [ ] **Phase 5: Advanced code intelligence.** Reference graph and agentic retrieval.
