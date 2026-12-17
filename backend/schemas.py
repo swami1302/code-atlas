@@ -67,6 +67,8 @@ class AnswerResponse(BaseModel):
     text: str
     stopped_by: str
     citations: dict[str, dict[str, Any]]
+    # {input_tokens, total_tokens}; None for answers saved before it was recorded
+    usage: dict[str, int] | None = None
 
 
 class MessageResponse(BaseModel):

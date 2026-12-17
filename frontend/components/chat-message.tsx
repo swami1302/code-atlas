@@ -1,7 +1,8 @@
 import { Check, Loader2, Minus } from "lucide-react";
 import { AnswerText } from "@/components/answer-text";
 import { Button } from "@/components/ui/button";
-import type { Message, Step } from "@/lib/ask";
+import type { Message, Step, Usage } from "@/lib/ask";
+import { formatTokens } from "@/lib/utils";
 
 /** One question with its live steps, then its answer or error. */
 export function ChatMessage({
@@ -49,6 +50,7 @@ export function ChatMessage({
               The search hit its limit, so this answer may be incomplete.
             </p>
           )}
+          {answer.usage && <TokenCount usage={answer.usage} />}
         </>
       )}
 
@@ -72,6 +74,19 @@ export function ChatMessage({
         </div>
       )}
     </article>
+  );
+}
+
+/** "3.1K tokens", with the exact input and output counts on hover. */
+function TokenCount({ usage }: { usage: Usage }) {
+  const { input_tokens: input, total_tokens: total } = usage;
+  return (
+    <p
+      className="text-sm text-muted-foreground"
+      title={`${input.toLocaleString()} input, ${(total - input).toLocaleString()} output`}
+    >
+      {formatTokens(total)} tokens
+    </p>
   );
 }
 

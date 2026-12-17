@@ -49,16 +49,22 @@ Last updated: 2026-12-08
 
 ### Chat message
 
-File: components/chat-message.tsx
-Last updated: 2026-12-08
+File: components/chat-message.tsx, components/chat.tsx (chat total)
+Last updated: 2026-12-17
 
-| Property        | Class                                            |
-| --------------- | ------------------------------------------------ |
-| Question bubble | `rounded-lg bg-muted px-4 py-2`, right side      |
-| Answer          | no bubble, `leading-relaxed`                     |
-| Steps           | `text-sm text-muted-foreground`, `gap-1`         |
-| Step icons      | `Loader2` running, `Check` done, `Minus` cut off |
-| Spacing         | `gap-3` in a message, `gap-8` between messages   |
+| Property        | Class                                                            |
+| --------------- | ---------------------------------------------------------------- |
+| Question bubble | `rounded-lg bg-muted px-4 py-2`, right side                      |
+| Answer          | no bubble, `leading-relaxed`                                     |
+| Steps           | `text-sm text-muted-foreground`, `gap-1`                         |
+| Step icons      | `Loader2` running, `Check` done, `Minus` cut off                 |
+| Answer notes    | `text-sm text-muted-foreground` (limit hit, token count)         |
+| Chat total      | under the input: `mt-2 text-right text-sm text-muted-foreground` |
+| Spacing         | `gap-3` in a message, `gap-8` between messages                   |
+
+**Pattern notes:** everything said about an answer (the limit warning, "3.1K tokens")
+is a caption line below it, never a badge. Token counts use `formatTokens`
+(lib/utils.ts) for the short form, with the exact numbers in a `title` on hover.
 
 ### Citation chip
 

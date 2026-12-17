@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { errorMessage, getMessages, isIndexing } from "@/lib/api";
 import { applyEvent, ask, type Message } from "@/lib/ask";
 import { useCitationStore } from "@/lib/citation-store";
+import { formatTokens } from "@/lib/utils";
 import {
   QUERY_GET_CONVERSATIONS,
   QUERY_GET_MESSAGES,
@@ -52,6 +53,11 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
   });
   const messages = saved.data ?? NO_MESSAGES;
   const running = messages.some((m) => m.status === "running");
+  // Answers saved before usage was recorded count as 0
+  const chatTokens = messages.reduce(
+    (sum, m) => sum + (m.answer?.usage?.total_tokens ?? 0),
+    0,
+  );
 
   // On leaving the page: stop the agent, and don't show this repo's code elsewhere
   useEffect(
@@ -274,6 +280,11 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
               </Button>
             )}
           </div>
+          {chatTokens > 0 && (
+            <p className="mx-auto mt-2 max-w-3xl text-right text-sm text-muted-foreground">
+              This chat: {formatTokens(chatTokens)} tokens
+            </p>
+          )}
         </form>
       </main>
       <CodeViewer />

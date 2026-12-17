@@ -11,10 +11,14 @@ export type Citation = {
   text: string;
 };
 
+// Summed over every LLM call of one question; output is total minus input
+export type Usage = { input_tokens: number; total_tokens: number };
+
 export type Answer = {
   text: string;
   stopped_by: "answer" | "step_limit" | "token_budget";
   citations: Record<string, Citation>; // by label: "c1" -> the code
+  usage?: Usage | null; // null for answers saved before it was recorded
 };
 
 export type AskError = { message: string; retryable: boolean };

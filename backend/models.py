@@ -222,6 +222,9 @@ class Message(Base):
     # {message, retryable}, only when failed. none_as_null: Python's None is saved as
     # SQL NULL, not as the JSON value null.
     error: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    # Tokens the answer used, summed over every LLM call: {input_tokens,
+    # total_tokens}; output is the difference. Only when done.
+    usage: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

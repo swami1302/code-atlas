@@ -3,7 +3,7 @@ import logging
 import signal
 from uuid import UUID
 
-from bullmq import Job, UnrecoverableError, Worker
+from bullmq import Job, Worker
 from sqlalchemy import update
 
 from config import settings
@@ -47,6 +47,37 @@ async def complete(snapshot_id: UUID) -> None:
         await session.commit()
 
 
+# Seconds one attempt may take. A normal one takes minutes, even on the free
+# embedding tier; River and Oban use one hour to call a job stuck
+ATTEMPT_TIMEOUT = 3600
+
+# Tasks started by on_failed, kept so they aren't garbage-collected mid-run
+pending: set[asyncio.Task] = set()
+
+
+async def record_failure(job: Job, error: Exception) -> None:
+    """Write a failed attempt to Postgres. Runs for every failure BullMQ reports:
+    errors raised in process(), and jobs failed for stalling too often (a worker
+    that stopped renewing the lock), which never reach process()."""
+    snapshot_id = UUID(job.data["snapshot_id"])
+    # BullMQ has already moved the job: to "failed" when no retries are left, to
+    # "delayed" when it will retry. Until the last failure the row stays processing.
+    final = await job.getState() == "failed"
+    # A timeout has no message of its own: "TimeoutError", not "TimeoutError: "
+    message = f"{type(error).__name__}: {error}".removesuffix(": ")
+    await set_job(snapshot_id, state="failed" if final else "processing", error=message)
+    logger.error(
+        "Snapshot %s %s: %s", snapshot_id, "failed" if final else "will retry", message
+    )
+
+
+def on_failed(job: Job, error: Exception) -> None:
+    # BullMQ calls listeners without awaiting them: run the database write as a task
+    task = asyncio.create_task(record_failure(job, error))
+    pending.add(task)
+    task.add_done_callback(pending.discard)
+
+
 async def process(job: Job, token: str) -> None:
     """Called by BullMQ once per attempt. Raising an error makes BullMQ retry
     (until job.attempts is used up); returning normally completes the job."""
@@ -56,21 +87,13 @@ async def process(job: Job, token: str) -> None:
     await set_job(snapshot_id, state="processing", attempts=IndexJob.attempts + 1)
 
     try:
-        await index_snapshot(snapshot_id)
-    except Exception as e:
-        # attemptsMade = failures before this run, so +1 is this run's number
-        attempt = job.attemptsMade + 1
-        # UnrecoverableError: BullMQ skips the remaining retries, so it's final too
-        last = attempt >= job.attempts or isinstance(e, UnrecoverableError)
-        # Only the last failure is final; until then the row stays processing
-        await set_job(
-            snapshot_id,
-            state="failed" if last else "processing",
-            error=f"{type(e).__name__}: {e}",
-        )
-        logger.exception(
-            "Snapshot %s failed (attempt %d of %d)", snapshot_id, attempt, job.attempts
-        )
+        # A call that hangs (a dead connection) never raises, and the worker keeps
+        # renewing the job's lock, so BullMQ would wait forever: give up instead
+        async with asyncio.timeout(ATTEMPT_TIMEOUT):
+            await index_snapshot(snapshot_id)
+    except Exception:
+        # The traceback; on_failed writes the failure to Postgres
+        logger.exception("Snapshot %s: attempt failed", snapshot_id)
         raise
 
     await complete(snapshot_id)
@@ -79,9 +102,12 @@ async def process(job: Job, token: str) -> None:
 
 async def main() -> None:
     # Created inside the running event loop: the Worker starts polling right away.
-    # One job at a time (BullMQ's default concurrency is 1); scale by adding
+    # Two jobs at a time (two repos index in parallel); scale further by adding
     # worker containers.
-    worker = Worker(INDEX_QUEUE, process, {"connection": settings.redis_url})
+    worker = Worker(
+        INDEX_QUEUE, process, {"connection": settings.redis_url, "concurrency": 2}
+    )
+    worker.on("failed", on_failed)
 
     # docker stop sends SIGTERM, a watchfiles reload sends SIGINT
     stop = asyncio.Event()
@@ -93,6 +119,7 @@ async def main() -> None:
     await stop.wait()
     logger.info("Shutting down: finishing the current job first")
     await worker.close()  # waits for the running job, then disconnects
+    await asyncio.gather(*pending)  # failures still being written to Postgres
 
 
 if __name__ == "__main__":

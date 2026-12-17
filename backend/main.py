@@ -277,7 +277,10 @@ async def list_messages(
             status=m.status,
             steps=steps[m.id],
             answer=AnswerResponse(
-                text=m.answer, stopped_by=m.stopped_by, citations=m.citations
+                text=m.answer,
+                stopped_by=m.stopped_by,
+                citations=m.citations,
+                usage=m.usage,
             )
             if m.status == "done"
             else None,
@@ -342,6 +345,10 @@ def to_sse(event: ToolCall | ToolDone | Answer, repo: str) -> ServerSentEvent:
                 "text": answer.text,
                 "stopped_by": answer.stopped_by,
                 "citations": citations,
+                "usage": {
+                    "input_tokens": answer.input_tokens,
+                    "total_tokens": answer.total_tokens,
+                },
             }
             return ServerSentEvent(event="answer", data=data)
 

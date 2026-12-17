@@ -30,6 +30,8 @@ docker compose exec backend python -m eval.run_retrieval workflow_automation "wh
 
 The repository must be indexed at the dataset's commit. The run saves its settings, scores and every ranked list to `results/`. A number at the end (`"half weight" 0.5`) changes how much keyword ranks count in the fusion, for that run only.
 
+With a `VOYAGE_API_KEY` in `.env`, the run also tests a reranker, and sends the questions and the code it found to Voyage AI. It waits a minute after every request to stay under the limit for accounts without a payment method (10,000 tokens a minute), so it takes about 45 minutes.
+
 Answers, from all three strategies:
 
 ```bash
@@ -116,7 +118,30 @@ Runs, in the order of the first table: `retrieval-20261214-072020.json`, `retrie
 
 **Not shown:** that BM25 is worse in general. These questions mostly avoid the names used in the code, and exact names are where rare words should help.
 
-**Not tried yet:** length normalisation in `ts_rank`, a reranker.
+### 4. A reranker on top of hybrid (2026-12-16)
+
+After experiment 2, the two top-20 lists together held 95% of the labelled code (90% for multi questions), but the top 8, which is what `search_code` gives the LLM, held 86% (70%). The code was mostly found and ranked too low. A reranker reads the question together with each chunk and sorts again. Here that is Voyage's `rerank-3`, on every chunk either search found (20 to 40 per question).
+
+**Rule, set before the run:** Recall@8 of at least 0.90, no drop on single or multi questions, and a median under 1 second.
+
+| Search | Recall@5 | Recall@8 | Single @8 | Multi @8 | MRR |
+|---|---|---|---|---|---|
+| Vector | 0.77 | 0.80 | 0.92 | 0.65 | 0.71 |
+| Hybrid (used by the app) | 0.77 | 0.86 | **1.00** | 0.70 | 0.70 |
+| Hybrid, reranked | **0.88** | **0.91** | 0.92 | **0.90** | **0.87** |
+
+Run: `retrieval-20261216-114831.json`
+
+**Result: the rule failed on one condition.** Single questions dropped from 1.00 to 0.92. The other conditions passed.
+
+- **Better at Recall@8:** five multi questions. Multi reached its limit: all the labelled code that search found is in the top 8. The three pieces still missing were in neither top-20 list, and a reranker can't add what search didn't find.
+- **Worse:** one single question, "What happens if an API request body contains a field the DTO doesn't define?" The answer is the validation set up in `main.ts`. The reranker put the DTO files first, and `main.ts` fell from rank 5 to below 20.
+- **Time:** median 0.68 s, slowest 1.57 s. This is a rough figure: because of the rate limit, most questions were split over two smaller requests, and the slower one is counted. The splitting should not affect the ranking: five chunks scored in two different groups differed by at most 0.0004.
+- **Sending only RRF's best 20** would give Recall@8 of 0.89 (multi 0.87), calculated from the same run.
+
+**Decision:** not in the app yet, and the rule stays as it was. Five questions better and one worse is promising, but it is the third change measured on the same 22 questions. A second repository, with new questions and the same rule, decides.
+
+**Not tried yet:** length normalisation in `ts_rank`, LLM-written context for each chunk before embedding.
 
 ## Limits
 

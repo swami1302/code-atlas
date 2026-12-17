@@ -1,0 +1,221 @@
+{
+  "repo": "fastapi/full-stack-fastapi-template",
+  "commit_sha": "a79cf1c",
+  "questions": [
+    {
+      "id": "q01",
+      "type": "single",
+      "question": "How long can someone stay logged in before they have to enter their password again?",
+      "answer": "8 days by default: ACCESS_TOKEN_EXPIRE_MINUTES is 60 * 24 * 8, and there is no refresh token.",
+      "evidence": [
+        {"path": "backend/app/core/config.py", "start_line": 24, "end_line": 25}
+      ]
+    },
+    {
+      "id": "q02",
+      "type": "single",
+      "question": "Does logging in with an email that isn't registered come back faster than with a wrong password?",
+      "answer": "It is designed not to: when no user is found, it still verifies the password against a dummy Argon2 hash, so both cases take a similar time.",
+      "evidence": [
+        {"path": "backend/app/crud.py", "start_line": 47, "end_line": 51}
+      ]
+    },
+    {
+      "id": "q03",
+      "type": "single",
+      "question": "When I list items, whose items do I get?",
+      "answer": "A superuser gets everyone's items; any other user only gets their own (filtered by owner_id). Both are newest first, with a total count.",
+      "evidence": [
+        {"path": "backend/app/api/routes/items.py", "start_line": 21, "end_line": 42}
+      ]
+    },
+    {
+      "id": "q04",
+      "type": "single",
+      "question": "What happens if I deploy without changing the placeholder secrets?",
+      "answer": "The settings fail to load with a ValueError when SECRET_KEY, the database password or FIRST_SUPERUSER_PASSWORD is still 'changethis'. With FASTAPI_ENV=development it is only a warning.",
+      "evidence": [
+        {"path": "backend/app/core/config.py", "start_line": 68, "end_line": 88}
+      ]
+    },
+    {
+      "id": "q05",
+      "type": "single",
+      "question": "If the colour mode follows my operating system and the OS switches to dark while the page is open, does the page change too?",
+      "answer": "Yes: it listens for changes of the prefers-color-scheme media query and, when the theme is 'system', applies the new one.",
+      "evidence": [
+        {"path": "frontend/src/components/theme-provider.tsx", "start_line": 76, "end_line": 89}
+      ]
+    },
+    {
+      "id": "q06",
+      "type": "single",
+      "question": "When an admin edits a user and leaves the password box empty, is the old password lost?",
+      "answer": "No: the form removes the empty password before sending, so the password isn't part of the update.",
+      "evidence": [
+        {"path": "frontend/src/components/Admin/EditUser.tsx", "start_line": 90, "end_line": 97}
+      ]
+    },
+    {
+      "id": "q07",
+      "type": "single",
+      "question": "If I only change my name on my profile, is my email sent to the server as well?",
+      "answer": "No: only the fields that differ from the current user's values are put in the update.",
+      "evidence": [
+        {"path": "frontend/src/components/UserSettings/UserInformation.tsx", "start_line": 64, "end_line": 76}
+      ]
+    },
+    {
+      "id": "q08",
+      "type": "single",
+      "question": "What does a person see on the items page before they have added anything?",
+      "answer": "An empty state with a search icon: 'You don't have any items yet' and 'Add a new item to get started', instead of the table.",
+      "evidence": [
+        {"path": "frontend/src/routes/_layout/items.tsx", "start_line": 34, "end_line": 44}
+      ]
+    },
+    {
+      "id": "q09",
+      "type": "single",
+      "question": "What happens to a pull request from an outside contributor that changes the locked dependencies?",
+      "answer": "A workflow comments that dependency changes are restricted to organization members, closes the pull request and fails. Members, owners and dependabot are allowed.",
+      "evidence": [
+        {"path": ".github/workflows/guard-dependencies.yml", "start_line": 34, "end_line": 50}
+      ]
+    },
+    {
+      "id": "q10",
+      "type": "single",
+      "question": "How is the next version number worked out when a release is made?",
+      "answer": "From the current version and the chosen bump: major resets minor and patch to 0, minor resets patch to 0, patch adds 1.",
+      "evidence": [
+        {"path": "scripts/prepare_release.py", "start_line": 33, "end_line": 39}
+      ]
+    },
+    {
+      "id": "q11",
+      "type": "single",
+      "question": "How do the browser tests read an email that the app has sent?",
+      "answer": "They poll Mailpit's search API every 100 ms until a matching message appears (5 seconds by default), then fetch its HTML; otherwise they throw a timeout error.",
+      "evidence": [
+        {"path": "frontend/tests/utils/mailpit.ts", "start_line": 7, "end_line": 46}
+      ]
+    },
+    {
+      "id": "q12",
+      "type": "single",
+      "question": "How is an error response from the API turned into the text shown to the user?",
+      "answer": "From the response's 'detail': the first entry's msg if it is a list (validation errors), the text itself if it is a string, otherwise the Axios message. Other errors give 'Something went wrong.'",
+      "evidence": [
+        {"path": "frontend/src/utils.ts", "start_line": 3, "end_line": 14}
+      ]
+    },
+    {
+      "id": "q13",
+      "type": "multi",
+      "question": "On the server, what happens between asking for a password reset and the new password being saved?",
+      "answer": "The recovery endpoint creates a signed token holding the email with an expiry and emails a link, giving the same reply whether or not the email exists. The reset endpoint verifies the token, finds the active user and saves the new password.",
+      "evidence": [
+        {"path": "backend/app/api/routes/login.py", "start_line": 58, "end_line": 74},
+        {"path": "backend/app/utils.py", "start_line": 105, "end_line": 115},
+        {"path": "backend/app/api/routes/login.py", "start_line": 82, "end_line": 97}
+      ]
+    },
+    {
+      "id": "q14",
+      "type": "multi",
+      "question": "What happens on the server and in the browser when the stored login token is no longer valid?",
+      "answer": "The API answers 403 'Could not validate credentials'. In the browser, any query or mutation failing with 401 or 403 removes the token and goes to /login.",
+      "evidence": [
+        {"path": "backend/app/api/deps.py", "start_line": 31, "end_line": 40},
+        {"path": "frontend/src/main.tsx", "start_line": 22, "end_line": 29}
+      ]
+    },
+    {
+      "id": "q15",
+      "type": "multi",
+      "question": "If an admin deactivates someone who is already logged in, are they blocked straight away, and can they log in again?",
+      "answer": "Yes, blocked at their next request: the user is loaded on every request and an inactive one gets 400 'Inactive user'. Logging in is refused with the same error.",
+      "evidence": [
+        {"path": "backend/app/api/deps.py", "start_line": 41, "end_line": 46},
+        {"path": "backend/app/api/routes/login.py", "start_line": 33, "end_line": 36}
+      ]
+    },
+    {
+      "id": "q16",
+      "type": "multi",
+      "question": "What makes sure a person's items disappear when their account is deleted?",
+      "answer": "The admin delete endpoint deletes the user's items first. The model's owner_id foreign key has ondelete CASCADE, and a migration created that constraint in the database.",
+      "evidence": [
+        {"path": "backend/app/api/routes/users.py", "start_line": 228, "end_line": 231},
+        {"path": "backend/app/models.py", "start_line": 90, "end_line": 92},
+        {"path": "backend/app/alembic/versions/1a31ce608336_add_cascade_delete_relationships.py", "start_line": 22, "end_line": 26}
+      ]
+    },
+    {
+      "id": "q17",
+      "type": "multi",
+      "question": "Can an admin delete their own account, either from their settings or from the list of users?",
+      "answer": "No: both delete endpoints return 403 'Super users are not allowed to delete themselves', and the user list hides the actions menu on the admin's own row.",
+      "evidence": [
+        {"path": "backend/app/api/routes/users.py", "start_line": 137, "end_line": 140},
+        {"path": "backend/app/api/routes/users.py", "start_line": 224, "end_line": 227},
+        {"path": "frontend/src/components/Admin/UserActionsMenu.tsx", "start_line": 23, "end_line": 25}
+      ]
+    },
+    {
+      "id": "q18",
+      "type": "multi",
+      "question": "How are regular users kept out of the admin area, in the interface and in the API?",
+      "answer": "The sidebar shows the Admin link only to superusers, the route redirects others to the dashboard, and the API dependency returns 403 for anyone who isn't a superuser.",
+      "evidence": [
+        {"path": "frontend/src/components/Sidebar/AppSidebar.tsx", "start_line": 23, "end_line": 25},
+        {"path": "frontend/src/routes/_layout/admin.tsx", "start_line": 22, "end_line": 29},
+        {"path": "backend/app/api/deps.py", "start_line": 52, "end_line": 57}
+      ]
+    },
+    {
+      "id": "q19",
+      "type": "multi",
+      "question": "How do the browser tests create accounts without going through sign-up, and why can't a stranger do that in production?",
+      "answer": "They call a private endpoint that creates a user without authentication. Its router is only included when FASTAPI_ENV is 'development'.",
+      "evidence": [
+        {"path": "frontend/tests/utils/privateApi.ts", "start_line": 10, "end_line": 26},
+        {"path": "backend/app/api/routes/private.py", "start_line": 23, "end_line": 38},
+        {"path": "backend/app/api/main.py", "start_line": 13, "end_line": 14}
+      ]
+    },
+    {
+      "id": "q20",
+      "type": "multi",
+      "question": "What happens after someone submits the sign-up form, and are they logged in automatically?",
+      "answer": "The form drops the repeated password and sends the rest; the server rejects an email already in use, otherwise creates the user. Then the browser goes to the login page: they are not logged in automatically.",
+      "evidence": [
+        {"path": "frontend/src/routes/signup.tsx", "start_line": 74, "end_line": 80},
+        {"path": "frontend/src/hooks/useAuth.ts", "start_line": 29, "end_line": 39},
+        {"path": "backend/app/api/routes/users.py", "start_line": 151, "end_line": 159}
+      ]
+    },
+    {
+      "id": "q21",
+      "type": "multi",
+      "question": "An old account still has a bcrypt password hash. What happens to it the next time they log in?",
+      "answer": "bcrypt is still accepted, but Argon2 comes first, so verifying returns a new hash. The login code saves that updated hash on the user.",
+      "evidence": [
+        {"path": "backend/app/core/security.py", "start_line": 11, "end_line": 16},
+        {"path": "backend/app/crud.py", "start_line": 52, "end_line": 60}
+      ]
+    },
+    {
+      "id": "q22",
+      "type": "multi",
+      "question": "When an admin adds a user, how does that person get their login details, and what if email isn't set up?",
+      "answer": "If email is enabled, the endpoint sends them a message containing their username, password and a link to the app. Email counts as enabled only when SMTP_HOST and EMAILS_FROM_EMAIL are both set; otherwise the user is created without any email.",
+      "evidence": [
+        {"path": "backend/app/api/routes/users.py", "start_line": 68, "end_line": 78},
+        {"path": "backend/app/utils.py", "start_line": 87, "end_line": 102},
+        {"path": "backend/app/core/config.py", "start_line": 59, "end_line": 62}
+      ]
+    }
+  ]
+}

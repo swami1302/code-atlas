@@ -83,6 +83,7 @@ async def save_result(
             "answer": answer["text"],
             "stopped_by": answer["stopped_by"],
             "citations": answer["citations"],
+            "usage": answer["usage"],
         }
     else:
         outcome = {"status": "failed", "error": error}
