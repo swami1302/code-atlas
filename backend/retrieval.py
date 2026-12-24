@@ -126,7 +126,12 @@ async def rerank(query: str, documents: list[str]) -> list[float]:
     cross-encoder reads the question and one document together, where the embedding
     model never sees the two side by side. One try, no retries: search() has a
     fallback, and the user is waiting."""
-    async with httpx.AsyncClient(timeout=RERANK_TIMEOUT) as client:
+    # One limit for the whole call. httpx's own timeout starts again at every step
+    # (connect, each wait for data), so a slow reply could take far longer.
+    async with (
+        asyncio.timeout(RERANK_TIMEOUT),
+        httpx.AsyncClient(timeout=None) as client,
+    ):
         response = await client.post(
             "https://api.voyageai.com/v1/rerank",
             headers={"Authorization": f"Bearer {settings.voyage_api_key}"},
@@ -158,8 +163,10 @@ async def search(snapshot_id: UUID, query: str, k: int = 8) -> list[Result]:
         texts = [chunking.embed_text(by_id[id].path, by_id[id]) for id in found]
         try:
             scores = dict(zip(found, await rerank(query, texts)))
-        except httpx.HTTPError as e:  # timeout, network, or an error status
-            logger.warning("Reranker failed, using RRF order: %r", e)
+        except Exception:
+            # Anything: timeout, network, error status, unreadable reply. Reranking
+            # only improves the order, so it must never fail the search.
+            logger.exception("Reranker failed, using RRF order")
     top = sorted(scores, key=scores.get, reverse=True)[:k]
 
     vector_rank = {id: rank for rank, id in enumerate(vector_ids, start=1)}

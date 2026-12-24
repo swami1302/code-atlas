@@ -100,7 +100,7 @@ BM25 fixes both weaknesses of `ts_rank` named in experiment 1: it knows which wo
 
 | Hybrid search | Recall@5 | Single | Multi | Recall@10 | Recall@20 | MRR |
 |---|---|---|---|---|---|---|
-| **`ts_rank`, equal (used by the app)** | 0.77 | 1.00 | 0.48 | 0.89 | 0.94 | 0.70 |
+| **`ts_rank`, equal (kept)** | 0.77 | 1.00 | 0.48 | 0.89 | 0.94 | 0.70 |
 | `ts_rank`, half | 0.75 | 1.00 | 0.45 | 0.89 | 0.92 | 0.74 |
 | BM25, equal | 0.75 | 1.00 | 0.45 | 0.88 | 0.94 | 0.70 |
 | BM25, half | 0.80 | 1.00 | 0.55 | 0.89 | 0.92 | 0.72 |
@@ -129,7 +129,7 @@ After experiment 2, the two top-20 lists together held 95% of the labelled code 
 | Search | Recall@5 | Recall@8 | Single @8 | Multi @8 | MRR |
 |---|---|---|---|---|---|
 | Vector | 0.77 | 0.80 | 0.92 | 0.65 | 0.71 |
-| Hybrid (used by the app) | 0.77 | 0.86 | **1.00** | 0.70 | 0.70 |
+| Hybrid (used by the app at the time) | 0.77 | 0.86 | **1.00** | 0.70 | 0.70 |
 | Hybrid, reranked | **0.88** | **0.91** | 0.92 | **0.90** | **0.87** |
 
 Run: `retrieval-20261216-114831.json`
@@ -151,21 +151,54 @@ Experiment 4 on a repository the earlier experiments were not tuned on, with the
 |---|---|---|---|---|---|
 | Vector | 0.61 | 0.73 | 0.92 | 0.50 | 0.61 |
 | Keyword | 0.21 | 0.23 | 0.25 | 0.20 | 0.17 |
-| Hybrid (used by the app) | 0.42 | 0.51 | 0.67 | 0.32 | 0.36 |
+| Hybrid (used by the app at the time) | 0.42 | 0.51 | 0.67 | 0.32 | 0.36 |
 | Hybrid, reranked | **0.79** | **0.80** | **0.92** | **0.67** | **0.83** |
 
 Run: `retrieval-20261217-180914.json`
 
 - **Rule of experiment 4:** Recall@8 of at least 0.90 failed (0.80), but cannot be met here: the two top-20 lists together hold only 86% of the labelled code. That number was set as "hybrid plus about one question" on the first repository. The other conditions passed: no drop on single (0.67 to 0.92) or multi (0.32 to 0.67), median 0.69 s (slowest 1.74 s).
 - **Per question:** 10 better, 1 worse at Recall@8.
-- **Hybrid lost to vector search** (0.51 against 0.73). Keyword search found little here (0.23), and RRF let it push correct vector results down. On the first repository the two tied.
+- **Hybrid lost to vector search** (0.51 against 0.73). Keyword search found little here (0.23), and RRF let it push correct vector results down. On the first repository hybrid was level with vector at Recall@5 and ahead at Recall@8.
 - **The reranker beat both,** mostly on multi questions (0.67 against vector's 0.50).
 
 **Decision:** use the reranker in the app. Across both repositories it raised Recall@8 by 0.05 and 0.29, and the single-question drop of experiment 4 did not repeat. Hybrid's loss to vector search on this repository makes RRF a weak fallback for when the reranker fails.
 
 **Not tried yet:** length normalisation in `ts_rank`, LLM-written context for each chunk before embedding.
 
+### 6. The reranker in the app (2026-12-24)
+
+The reranker now runs in `retrieval.search`, and the benchmark calls the same `retrieval.rerank`. All candidates go in one request, instead of the small batches the free tier needed. This run checks that the move changed nothing.
+
+| Repository | Recall@8, experiments 4 and 5 | Recall@8, app code | MRR before | MRR after | Median time | Slowest |
+|---|---|---|---|---|---|---|
+| workflow_automation | 0.91 | 0.91 | 0.87 | 0.87 | 0.65 s | 1.40 s |
+| full-stack-fastapi-template | 0.80 | 0.80 | 0.83 | 0.82 | 0.73 s | 1.55 s |
+
+Runs: `retrieval-20261224-071723.json`, `retrieval-20261224-071905.json`
+
+- **Same result:** recall is identical at every k. A few chunks swapped places in 12 of the 44 questions.
+- **When Voyage fails:** the search tries once, for up to 5 seconds, then uses the RRF order and logs the error. Checked by hand with a wrong key, a forced timeout and no key (nothing logged, as that is a setting): each returned the RRF top 8.
+- **RRF stays only as that fallback.** The reranker scores every chunk on its own, so the order it gets them in doesn't matter. On the saved runs, sending only RRF's best 20 (0.89 and 0.79) or mixing both scores (0.89 and 0.77) was slightly worse than reranking everything (0.91 and 0.80).
+
+## Answer results, round 1 (2026-12)
+
+30 questions about workflow_automation, 3 strategies, 90 answers. Written with hybrid search, before the reranker.
+
+| Strategy | Correct | Single | Multi | Citations | Tokens (average) |
+|---|---|---|---|---|---|
+| `single_shot` | 0.86 | 1.00 | 0.70 | 0.95 | 3,444 |
+| `grep_only` | **0.98** | 1.00 | **0.95** | 0.61 | 15,908 |
+| `full` | 0.93 | 1.00 | 0.85 | **0.95** | 15,583 |
+
+- **Scale:** 1 = complete, 0.5 = partly, 0 = wrong. "Correct" compares the answer with the reference answer; "citations" is whether the cited lines support the claims. Both cover the 22 answerable questions.
+- **Unanswerable:** all three said so on all 8, and made nothing up.
+- **Grading:** by an LLM (Claude), blind: `grade.py` hides the strategy and replaces labels with file and line numbers. No person has checked the grades yet.
+- **Embeddings are not proven here:** `grep_only` had the most correct answers without them. Its weak spot is citations. Three of its answers cited ranges, which counted as broken: one like `[c83-c86]`, which the app now expands into single labels, and two like `[c140-146]`, which it still doesn't.
+
+Files: `answers-round1.jsonl`, `grades-round1.json`. Scores: `python3 eval/grade.py score round1`
+
 ## Limits
 
 - 22 questions is small: one single-file question moves Recall@5 by 0.045. Small gaps are not proof.
 - Two repositories, 44 answerable questions, one run each. The stop-word fix and the BM25 and weight experiments were measured on the first repository only.
+- The answers cover one repository, were graded by an LLM, and don't include the reranker.

@@ -8,19 +8,44 @@ Example questions:
 - Explain this project to a new developer.
 - What does this function do, and where is it used?
 
-> **Status:** Phases 0 to 2 work: index a public repository, ask questions in the web app and get cited answers, or use the same search tools from an MCP client. Phase 3 (evaluation) is in progress.
+> **Status:** Phases 0 to 2 work: index a public repository, ask questions in the web app and get cited answers, or use the same search tools from an MCP client. Phase 3 (evaluation) is almost done: a check of the answer grades by a person is left.
 
 ## Evaluation
 
-How often the search finds the right code, on 22 questions labelled with file and line ranges:
+### Search: does it find the right code?
 
-| Search | Recall@5 | Recall@10 | MRR |
-|---|---|---|---|
-| Vector only | 0.77 | 0.89 | 0.71 |
-| Keyword only | 0.61 | 0.64 | 0.46 |
-| Hybrid (used by the app) | 0.77 | 0.89 | 0.70 |
+Recall@8 is the share of the needed code that appears in the 8 results the LLM reads. Measured on 44 questions over two repositories, each labelled with the files and lines that hold the answer:
 
-The first run showed hybrid search *losing* to vector search (Recall@5 0.65): common words like "what" and "the" filled the keyword results with noise. Removing them from the query brought it to 0.77. This is one small benchmark on one repository. Method, every experiment and limits: [backend/eval/README.md](backend/eval/README.md).
+| Search | [workflow_automation](backend/eval/datasets/workflow_automation.json) (NestJS + Next.js) | [full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template) (FastAPI + React) |
+|---|---|---|
+| Vector only | 0.80 | 0.73 |
+| Keyword only | 0.64 | 0.23 |
+| Hybrid, fused with RRF | 0.86 | 0.51 |
+| **Hybrid + reranker (used by the app)** | **0.91** | **0.80** |
+
+How a search works: vector and keyword search each find their 20 best chunks, a reranker (Voyage `rerank-3`) reads each one together with the question, and the best 8 go to the LLM. If the reranker fails or takes too long, the order of Reciprocal Rank Fusion (RRF) is used instead.
+
+What the experiments showed:
+
+- **Common words ruined keyword search.** "what" and "the" matched almost every chunk, and hybrid lost to vector search. Dropping them raised hybrid's Recall@5 from 0.65 to 0.77.
+- **RRF is only as good as its weaker list.** On the second repository, poor keyword results pushed correct vector results out. The reranker reads the code itself, so it recovers.
+- **BM25 was tried and dropped.** It gave no clear gain over Postgres's own `ts_rank` here.
+
+### Answers: is the agent worth it?
+
+The same 30 questions about the first repository, answered three ways. The scores go from 0 to 1.
+
+| Strategy | Correct | Correct, several files needed | Citations support the claims | Tokens per question |
+|---|---|---|---|---|
+| One search, one answer (plain RAG) | 0.86 | 0.70 | 0.95 | 3,400 |
+| Agent with `grep` and file reading only | **0.98** | **0.95** | 0.61 | 15,900 |
+| Agent with all tools (used by the app) | 0.93 | 0.85 | **0.95** | 15,600 |
+
+On questions with their answer in one place, plain RAG was just as good with less than half the tokens (3,400 against 8,200 for the app's agent). When several files were needed, the agents did better, because they can search again. All three said "not found" on all 8 questions the repository can't answer.
+
+These answers were graded blind by an LLM (Claude) and have not been checked by a person yet. They were also written before the reranker was added, so they don't show its effect on answers.
+
+These are small benchmarks, run once. Method, every experiment and limits: [backend/eval/README.md](backend/eval/README.md).
 
 ## Tech stack
 
@@ -30,6 +55,7 @@ The first run showed hybrid search *losing* to vector search (Recall@5 0.65): co
 | Backend | FastAPI, Python 3.14, uv |
 | Database | Postgres + pgvector on Neon, SQLAlchemy (async) + asyncpg, Alembic migrations |
 | Queue and cache | Redis on Upstash, BullMQ |
+| AI models | Gemini embeddings and chat LLM, Voyage AI reranker |
 | Code quality | ruff (Python), ESLint + Prettier (frontend), husky + lint-staged pre-commit hook |
 | Local development | Docker Compose |
 
@@ -40,9 +66,15 @@ code-atlas/
 ├── frontend/              # Next.js app
 ├── backend/               # FastAPI app (uv project)
 │   ├── main.py            # API routes
-│   ├── config.py          # typed settings, read from .env
-│   ├── db.py              # async SQLAlchemy engine + sessions
-│   ├── models.py          # SQLAlchemy models (Base)
+│   ├── worker.py          # background indexing jobs (BullMQ)
+│   ├── indexing.py        # one indexing run: download, chunk, embed, save
+│   ├── chunking.py        # splits code into chunks with Tree-sitter
+│   ├── retrieval.py       # hybrid search, reranker, RRF fallback
+│   ├── tools.py           # search_code, read_file and grep
+│   ├── agent.py           # the agent loop and citation checks
+│   ├── mcp_server.py      # the same tools for MCP clients
+│   ├── models.py          # SQLAlchemy models
+│   ├── eval/              # benchmark, datasets and results
 │   └── migrations/        # Alembic migrations
 ├── .husky/pre-commit      # runs lint-staged on every commit
 ├── package.json           # root dev tools only (husky, lint-staged)
@@ -56,6 +88,8 @@ code-atlas/
 - Docker Desktop
 - [uv](https://docs.astral.sh/uv/) and [pnpm](https://pnpm.io/) on your machine (the pre-commit hook runs outside Docker)
 - A [Neon](https://neon.tech) Postgres database and an [Upstash](https://upstash.com) Redis database (free tiers are enough)
+- A [Gemini](https://aistudio.google.com) API key (the free tier is enough for small repositories)
+- Optional: a [Voyage AI](https://www.voyageai.com) API key for the reranker. The account needs a payment method for usable rate limits; the first 200 million tokens are free
 
 ### Setup
 
@@ -82,6 +116,7 @@ Notes for `backend/.env`:
 
 - `DATABASE_URL` must use the asyncpg driver and the direct (non-pooler) Neon host: `postgresql+asyncpg://USER:PASSWORD@HOST/DATABASE?ssl=require`
 - `REDIS_URL` is the URL only, with `rediss://` for TLS, not the `redis-cli` command Upstash shows.
+- Without `VOYAGE_API_KEY`, search works with RRF alone. With it, questions and the code found are sent to Voyage AI.
 
 ### Check that everything is connected
 

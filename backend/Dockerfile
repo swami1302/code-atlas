@@ -17,10 +17,10 @@ COPY . .
 # ---- dev: used by docker-compose, reloads on code changes ----
 FROM base AS dev
 RUN uv sync --frozen --no-install-project
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--timeout-graceful-shutdown", "5"]
 
 # ---- prod: no reload, non-root user ----
 FROM base AS prod
 RUN useradd --create-home appuser
 USER appuser
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
