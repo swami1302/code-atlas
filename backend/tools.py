@@ -41,7 +41,7 @@ class ToolResult:
 
 
 async def search_code(snapshot_id: UUID, query: str) -> ToolResult:
-    """The hybrid search (vector + keyword, fused with RRF) as a tool."""
+    """The hybrid search (vector + keyword, reranked) as a tool."""
     results = await retrieval.search(snapshot_id, query)
     return ToolResult(
         [Snippet(r.path, r.start_line, r.end_line, r.content) for r in results]

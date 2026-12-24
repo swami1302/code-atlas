@@ -100,6 +100,25 @@ class Answer:
 
 # [c3] or [c3, c5]
 CITATION = re.compile(r"\[(c\d+(?:,\s*c\d+)*)\]")
+# The same, but any label may be a range with a hyphen or a dash: [c1, c3-c5]
+_RANGE = r"c(\d+)\s*[-\u2013\u2014]\s*c(\d+)"
+_ITEM = r"c\d+(?:\s*[-\u2013\u2014]\s*c\d+)?"
+CITATION_WITH_RANGE = re.compile(rf"\[{_ITEM}(?:,\s*{_ITEM})*\]")
+MAX_RANGE = 50  # labels; a longer range is a mistake, not a citation
+
+
+def expand_ranges(text: str) -> str:
+    """[c3-c5] as [c3, c4, c5]. The LLM sometimes cites a range, though the prompt
+    only shows single labels. Done once, before the answer is checked, saved and
+    shown, so everything after it only has to know one format."""
+
+    def labels(match: re.Match) -> str:
+        first, last = int(match[1]), int(match[2])
+        if not first <= last < first + MAX_RANGE:
+            return match[0]
+        return ", ".join(f"c{n}" for n in range(first, last + 1))
+
+    return CITATION_WITH_RANGE.sub(lambda group: re.sub(_RANGE, labels, group[0]), text)
 
 
 def strip_citations(text: str) -> str:
@@ -201,9 +220,10 @@ async def run_agent(
         return response.choices[0].message
 
     def answer(text: str | None, stopped_by: str) -> Answer:
-        citations, unknown = evidence.check(text or "")
+        text = expand_ranges(text or "")
+        citations, unknown = evidence.check(text)
         return Answer(
-            text or "",
+            text,
             stopped_by,
             sha,
             citations,
@@ -302,6 +322,20 @@ if __name__ == "__main__":
     known, unknown = evidence.check("Uses x [c1] and y [c2, c9]. Again [c1].")
     assert list(known) == ["c1", "c2"] and unknown == ["c9"]
     assert strip_citations("Uses x [c1], y [c2, c9]. `a[0]`") == "Uses x, y. `a[0]`"
+    assert (
+        expand_ranges("x [c3\u2013c5]. y [c1, c7-c8]")
+        == "x [c3, c4, c5]. y [c1, c7, c8]"
+    )
+    # Not citations, backwards, or far too long: left alone
+    for same in [
+        "c3-c5",
+        "[c5-c3]",
+        "[c1-c999999999]",
+        "[see c1-c3]",
+        "[c3, c5]",
+        "`a[0-9]`",
+    ]:
+        assert expand_ranges(same) == same
 
     # Ask a question, calls the real LLM, API and DB:
     # python agent.py owner/name "question" [--single-shot]

@@ -1,20 +1,26 @@
 import asyncio
+import logging
 import sys
 from dataclasses import dataclass
 from uuid import UUID
 
+import httpx
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import ARRAY, Text, cast, func, literal_column, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import chunking
 import embedding
+from config import settings
 from db import SessionLocal, engine
 from models import Chunk, ChunkEmbedding, Repository
 
 # Hybrid search over one snapshot's chunks: keyword search and vector search each
-# rank their best candidates, and Reciprocal Rank Fusion merges the two rankings.
-# The search_code tool (and single-shot RAG) will call search().
+# find their best candidates, and a reranker sorts everything either side found.
+# Without the reranker (no key, or Voyage failed), Reciprocal Rank Fusion merges the
+# two rankings instead. The search_code tool (and single-shot RAG) call search().
+
+logger = logging.getLogger(__name__)
 
 # Candidates each side ranks before fusion
 CANDIDATES = 20
@@ -24,6 +30,11 @@ RRF_K = 60
 # How much a keyword rank counts next to a vector rank in the fusion: 1 = the same,
 # 0.5 = half as much
 KEYWORD_WEIGHT = 1
+# Voyage's cross-encoder: eval/README.md experiments 4 and 5
+RERANK_MODEL = "rerank-3"
+# Seconds; it usually answers in under one (slowest seen: 1.7). Past this, the
+# search falls back to RRF instead of making the user wait.
+RERANK_TIMEOUT = 5
 
 
 @dataclass
@@ -110,16 +121,46 @@ def rrf(vector_ids: list[UUID], keyword_ids: list[UUID]) -> dict[UUID, float]:
     return scores
 
 
+async def rerank(query: str, documents: list[str]) -> list[float]:
+    """Voyage's relevance score for each document, in the documents' order. A
+    cross-encoder reads the question and one document together, where the embedding
+    model never sees the two side by side. One try, no retries: search() has a
+    fallback, and the user is waiting."""
+    async with httpx.AsyncClient(timeout=RERANK_TIMEOUT) as client:
+        response = await client.post(
+            "https://api.voyageai.com/v1/rerank",
+            headers={"Authorization": f"Bearer {settings.voyage_api_key}"},
+            json={"model": RERANK_MODEL, "query": query, "documents": documents},
+        )
+    response.raise_for_status()
+    # Voyage returns them best first, each with its position in our list
+    scores = [0.0] * len(documents)
+    for result in response.json()["data"]:
+        scores[result["index"]] = result["relevance_score"]
+    return scores
+
+
 async def search(snapshot_id: UUID, query: str, k: int = 8) -> list[Result]:
     """The k best chunks of one snapshot for a question, best first."""
     query_vector = await embedding.embed_query(query)
     async with SessionLocal() as session:
         keyword_ids = await keyword_search(session, snapshot_id, query)
         vector_ids = await vector_search(session, snapshot_id, query_vector)
+        # Every chunk either side found (up to 2 x CANDIDATES), RRF scored
         scores = rrf(vector_ids, keyword_ids)
-        top = sorted(scores, key=scores.get, reverse=True)[:k]
-        chunks = await session.scalars(select(Chunk).where(Chunk.id.in_(top)))
+        chunks = await session.scalars(select(Chunk).where(Chunk.id.in_(scores)))
         by_id = {chunk.id: chunk for chunk in chunks}
+
+    if settings.voyage_api_key:
+        # All of them, not only RRF's best: a chunk fusion ranked low gets a second
+        # chance. The same text the embedding saw: path, symbol, code.
+        found = list(scores)
+        texts = [chunking.embed_text(by_id[id].path, by_id[id]) for id in found]
+        try:
+            scores = dict(zip(found, await rerank(query, texts)))
+        except httpx.HTTPError as e:  # timeout, network, or an error status
+            logger.warning("Reranker failed, using RRF order: %r", e)
+    top = sorted(scores, key=scores.get, reverse=True)[:k]
 
     vector_rank = {id: rank for rank, id in enumerate(vector_ids, start=1)}
     keyword_rank = {id: rank for rank, id in enumerate(keyword_ids, start=1)}

@@ -12,6 +12,8 @@ How well Code Atlas finds the right code, measured on a fixed set of questions. 
 | Multi | 10 | The answer needs two or three places, usually in different files |
 | Unanswerable | 8 | The repository has no answer; the agent should say so |
 
+[`datasets/full_stack_fastapi_template.json`](datasets/full_stack_fastapi_template.json): 22 more questions (12 single, 10 multi, no unanswerable ones) about [fastapi/full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template) at commit `a79cf1c` (a FastAPI and React app, 953 chunks). Written before any search was run on that repository, to check results from the first one.
+
 - Each answerable question is labelled with the files and line ranges that hold the answer. Lines, not chunks, so the labels stay valid when the chunking changes.
 - The questions and labels were written by Claude from the source code, not from this app's search results. Most questions avoid the names used in the code.
 
@@ -30,7 +32,7 @@ docker compose exec backend python -m eval.run_retrieval workflow_automation "wh
 
 The repository must be indexed at the dataset's commit. The run saves its settings, scores and every ranked list to `results/`. A number at the end (`"half weight" 0.5`) changes how much keyword ranks count in the fusion, for that run only.
 
-With a `VOYAGE_API_KEY` in `.env`, the run also tests a reranker, and sends the questions and the code it found to Voyage AI. It waits a minute after every request to stay under the limit for accounts without a payment method (10,000 tokens a minute), so it takes about 45 minutes.
+With a `VOYAGE_API_KEY` in `.env`, the run also tests a reranker, and sends the questions and the code it found to Voyage AI. The Voyage account needs a payment method: without one the limit is 10,000 tokens a minute, about one question, and the run stops with a 429 error.
 
 Answers, from all three strategies:
 
@@ -141,9 +143,29 @@ Run: `retrieval-20261216-114831.json`
 
 **Decision:** not in the app yet, and the rule stays as it was. Five questions better and one worse is promising, but it is the third change measured on the same 22 questions. A second repository, with new questions and the same rule, decides.
 
+### 5. The reranker on a second repository (2026-12-17)
+
+Experiment 4 on a repository the earlier experiments were not tuned on, with the same settings: `rerank-3` on every chunk either search found.
+
+| Search | Recall@5 | Recall@8 | Single @8 | Multi @8 | MRR |
+|---|---|---|---|---|---|
+| Vector | 0.61 | 0.73 | 0.92 | 0.50 | 0.61 |
+| Keyword | 0.21 | 0.23 | 0.25 | 0.20 | 0.17 |
+| Hybrid (used by the app) | 0.42 | 0.51 | 0.67 | 0.32 | 0.36 |
+| Hybrid, reranked | **0.79** | **0.80** | **0.92** | **0.67** | **0.83** |
+
+Run: `retrieval-20261217-180914.json`
+
+- **Rule of experiment 4:** Recall@8 of at least 0.90 failed (0.80), but cannot be met here: the two top-20 lists together hold only 86% of the labelled code. That number was set as "hybrid plus about one question" on the first repository. The other conditions passed: no drop on single (0.67 to 0.92) or multi (0.32 to 0.67), median 0.69 s (slowest 1.74 s).
+- **Per question:** 10 better, 1 worse at Recall@8.
+- **Hybrid lost to vector search** (0.51 against 0.73). Keyword search found little here (0.23), and RRF let it push correct vector results down. On the first repository the two tied.
+- **The reranker beat both,** mostly on multi questions (0.67 against vector's 0.50).
+
+**Decision:** use the reranker in the app. Across both repositories it raised Recall@8 by 0.05 and 0.29, and the single-question drop of experiment 4 did not repeat. Hybrid's loss to vector search on this repository makes RRF a weak fallback for when the reranker fails.
+
 **Not tried yet:** length normalisation in `ts_rank`, LLM-written context for each chunk before embedding.
 
 ## Limits
 
 - 22 questions is small: one single-file question moves Recall@5 by 0.045. Small gaps are not proof.
-- One repository, and the stop-word fix was found and measured on the same questions. A second repository has to confirm it.
+- Two repositories, 44 answerable questions, one run each. The stop-word fix and the BM25 and weight experiments were measured on the first repository only.

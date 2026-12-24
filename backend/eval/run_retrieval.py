@@ -6,7 +6,6 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
 from sqlalchemy import select
 
 import chunking
@@ -29,8 +28,6 @@ from models import Chunk, RepoSnapshot
 
 EVAL_DIR = Path(__file__).parent
 KS = [5, 8, 10, 20]  # 8 is what search_code gives the LLM
-RERANK_MODEL = "rerank-3"
-RERANK_CHARS = 24_000  # per request, roughly 8,000 tokens
 
 
 def overlaps(chunk: dict, evidence: dict) -> bool:
@@ -66,57 +63,6 @@ def average(rows: list[dict[str, float]]) -> dict[str, float]:
     return {name: sum(row[name] for row in rows) / len(rows) for name in rows[0]}
 
 
-async def rerank(query: str, documents: list[str]) -> tuple[list[int], float]:
-    """Positions of the documents, best first, and the seconds the slowest request
-    took. The model is a cross-encoder: it reads the query together with each document,
-    where the embedding model never sees the two side by side."""
-    # Each document is scored on its own, so several small requests give the same
-    # scores as one big one. Small, because of the limit below.
-    batches = [[]]
-    for i, document in enumerate(documents):
-        size = sum(len(documents[j]) for j in batches[-1])
-        if batches[-1] and size + len(document) > RERANK_CHARS:
-            batches.append([])
-        batches[-1].append(i)
-    scores = {}
-    slowest = 0.0
-    for batch in batches:
-        results, seconds = await voyage(query, [documents[i] for i in batch])
-        scores |= {batch[r["index"]]: r["relevance_score"] for r in results}
-        slowest = max(slowest, seconds)
-    return sorted(scores, key=scores.get, reverse=True), slowest
-
-
-async def voyage(query: str, documents: list[str]) -> tuple[list[dict], float]:
-    """One request to Voyage: a score per document, and the seconds it took."""
-    async with httpx.AsyncClient(timeout=30) as client:
-        for _ in range(5):
-            start = time.perf_counter()
-            try:
-                response = await client.post(
-                    "https://api.voyageai.com/v1/rerank",
-                    headers={"Authorization": f"Bearer {settings.voyage_api_key}"},
-                    json={
-                        "model": RERANK_MODEL,
-                        "query": query,
-                        "documents": documents,
-                    },
-                )
-            except httpx.TransportError as e:
-                error = e
-            else:
-                seconds = time.perf_counter() - start
-                # Without a payment method: 10,000 tokens a minute, so one request a
-                # minute. Not part of the measured time.
-                await asyncio.sleep(60)
-                if response.status_code != 429 and response.status_code < 500:
-                    response.raise_for_status()
-                    return response.json()["data"], seconds
-                error = RuntimeError(f"{response.status_code} {response.text}")
-            print("retrying:", str(error)[:200], flush=True)
-    raise error
-
-
 async def rank(
     snapshot_id, question: str
 ) -> tuple[dict[str, list[dict]], float | None]:
@@ -138,8 +84,13 @@ async def rank(
         # code.
         found = list(fused)
         texts = [chunking.embed_text(by_id[id].path, by_id[id]) for id in found]
-        order, seconds = await rerank(question, texts)
-        methods["reranked"] = [found[i] for i in order][: max(KS)]
+        # The app's own call, but without its fallback: if Voyage fails, the run stops,
+        # so RRF's order is never recorded as the reranker's.
+        start = time.perf_counter()
+        relevance = dict(zip(found, await retrieval.rerank(question, texts)))
+        seconds = time.perf_counter() - start
+        reranked = sorted(relevance, key=relevance.get, reverse=True)
+        methods["reranked"] = reranked[: max(KS)]
     chunks = {
         id: {"path": c.path, "start_line": c.start_line, "end_line": c.end_line}
         for id, c in by_id.items()
@@ -206,7 +157,7 @@ async def main(dataset_name: str, note: str) -> None:
         "candidates": retrieval.CANDIDATES,
         "rrf_k": retrieval.RRF_K,
         "keyword_weight": retrieval.KEYWORD_WEIGHT,
-        "rerank_model": RERANK_MODEL if times else None,
+        "rerank_model": retrieval.RERANK_MODEL if times else None,
         "ran_at": now.isoformat(),
     }
     out.write_text(
