@@ -1,5 +1,5 @@
 import { EventSourceParserStream } from "eventsource-parser/stream";
-import { API_URL } from "@/lib/api";
+import { API_URL, refreshAccessToken } from "@/lib/api";
 
 // The ask endpoint's stream, and what one question looks like as its events arrive.
 
@@ -53,14 +53,21 @@ export async function* ask(
   signal: AbortSignal,
 ): AsyncGenerator<AskEvent> {
   // fetch, not axios: fetch gives us the response body while it is still arriving
-  const response = await fetch(`${API_URL}/repos/${owner}/${name}/ask`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, conversation_id: conversationId }),
-    signal,
-  });
+  const send = () =>
+    fetch(`${API_URL}/repos/${owner}/${name}/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include", // the sign-in cookies, like withCredentials in api.ts
+      body: JSON.stringify({ question, conversation_id: conversationId }),
+      signal,
+    });
+  let response = await send();
+  // The access token expired: renew it and ask again, once
+  if (response.status === 401 && (await refreshAccessToken())) {
+    response = await send();
+  }
 
-  // Failed before the stream began (404, 422, 500): a normal JSON error. Passed on
+  // Failed before the stream began (401, 404, 422, 500): a normal JSON error. Passed on
   // as an error event, so the chat handles every failure the same way.
   if (!response.ok || !response.body) {
     const body = await response.json().catch(() => null);

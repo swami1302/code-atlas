@@ -7,7 +7,41 @@ import type { Message } from "@/lib/ask";
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-const api = axios.create({ baseURL: API_URL });
+// withCredentials: the backend is on another port, so the browser only sends and
+// stores our sign-in cookies when asked to
+const api = axios.create({ baseURL: API_URL, withCredentials: true });
+
+let refreshing: Promise<boolean> | null = null;
+
+/** Get a new access token after a 401; false when the user has to sign in again.
+ * Requests that fail together share one refresh. */
+export function refreshAccessToken() {
+  // axios, not api: a 401 from the refresh itself must not start another refresh
+  refreshing ??= axios
+    .post(`${API_URL}/auth/refresh`, null, { withCredentials: true })
+    .then(
+      () => true,
+      () => false,
+    )
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+// The access token lasts 15 minutes. On a 401, renew it and send the request again,
+// once: the second try goes through axios, which doesn't have this interceptor.
+api.interceptors.response.use(undefined, async (error) => {
+  if (
+    isAxiosError(error) &&
+    error.config &&
+    error.response?.status === 401 &&
+    (await refreshAccessToken())
+  ) {
+    return axios.request(error.config);
+  }
+  throw error;
+});
 
 // Same shape as RepoResponse in backend/schemas.py
 export type Repo = {

@@ -55,8 +55,9 @@ class User(Base):
 
 
 class RefreshToken(Base):
-    """One signed-in browser. Gets it new access tokens (JWTs) until it expires; signing
-    out deletes the row."""
+    """Gets a signed-in browser a new access token (JWT), once: each use also replaces
+    the refresh token itself. Used ones are kept until they expire, because a second use
+    means that someone has a copy."""
 
     __tablename__ = "refresh_tokens"
 
@@ -67,6 +68,11 @@ class RefreshToken(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE")
     )
+    # Shared by all the tokens that followed from one sign-in, so they can be deleted
+    # together: when the user signs out, or when a used token comes back
+    sign_in_id: Mapped[uuid.UUID] = mapped_column(server_default=UUIDV7)
+    # When the token was used and replaced; NULL for the one still in use
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
