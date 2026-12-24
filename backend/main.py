@@ -18,6 +18,7 @@ import auth
 import conversations
 import retrieval
 from agent import Answer, ToolCall, ToolDone, run_agent
+from auth import CurrentUserId
 from config import settings
 from db import Session, engine
 from errors import register_error_handlers
@@ -78,6 +79,11 @@ app.add_middleware(
 # One shared client; it keeps its own connection pool to Upstash.
 redis = Redis.from_url(settings.redis_url)
 
+# Every repo and chat route needs a signed-in user, or it answers 401. A route that uses
+# the user's id takes a CurrentUserId; the others get dependencies=SIGNED_IN, which is
+# the same check. Repos are shared by all users, chats are private to their owner.
+SIGNED_IN = [Depends(auth.current_user_id)]
+
 
 @app.get("/health")
 async def health() -> ApiResponse[dict[str, str]]:
@@ -101,7 +107,7 @@ REPO_MESSAGES = {
 # 202 Accepted: the indexing itself happens later, in the worker
 @app.post("/repos", status_code=status.HTTP_202_ACCEPTED)
 async def add_repo(
-    body: AddRepoRequest, session: Session, response: Response
+    body: AddRepoRequest, session: Session, response: Response, user_id: CurrentUserId
 ) -> ApiResponse[RepoResponse]:
     try:
         ref = await resolve_repo(body.url)
@@ -129,10 +135,11 @@ async def add_repo(
         )
         .returning(RepoSnapshot)
     )
-    # One job per snapshot
+    # One job per snapshot. An existing job keeps its requested_by: the first user who
+    # added this commit.
     job = await session.scalar(
         insert(IndexJob)
-        .values(snapshot_id=snapshot.id)
+        .values(snapshot_id=snapshot.id, requested_by=user_id)
         .on_conflict_do_update(
             index_elements=[IndexJob.snapshot_id],
             set_={"snapshot_id": snapshot.id},
@@ -196,7 +203,7 @@ def repo_response(
 
 
 # The home page's list, in any state: the UI shows which ones are still indexing
-@app.get("/repos")
+@app.get("/repos", dependencies=SIGNED_IN)
 async def list_repos(session: Session) -> ApiResponse[list[RepoResponse]]:
     rows = await session.execute(NEWEST_SNAPSHOTS)
     return ApiResponse(
@@ -205,7 +212,7 @@ async def list_repos(session: Session) -> ApiResponse[list[RepoResponse]]:
 
 
 # The home page polls this while a repo is being indexed
-@app.get("/repos/{owner}/{name}")
+@app.get("/repos/{owner}/{name}", dependencies=SIGNED_IN)
 async def get_repo(
     owner: str, name: str, session: Session
 ) -> ApiResponse[RepoResponse]:
@@ -219,17 +226,21 @@ async def get_repo(
     return ApiResponse(message=REPO_MESSAGES[data.state], data=data)
 
 
-# The sidebar's list: the repo's chats, newest first (uuidv7 ids sort by time).
-# Only titles: a chat's messages load when it is opened. An unknown repo gives an
-# empty list; the page's GET /repos/{owner}/{name} already reports a 404.
+# The sidebar's list: the user's own chats about the repo, newest first (uuidv7 ids
+# sort by time). Only titles: a chat's messages load when it is opened. An unknown repo
+# gives an empty list; the page's GET /repos/{owner}/{name} already reports a 404.
 @app.get("/repos/{owner}/{name}/conversations")
 async def list_conversations(
-    owner: str, name: str, session: Session
+    owner: str, name: str, session: Session, user_id: CurrentUserId
 ) -> ApiResponse[list[ConversationResponse]]:
     rows = await session.scalars(
         select(Conversation)
         .join(Repository, Repository.id == Conversation.repository_id)
-        .where(Repository.owner == owner, Repository.name == name)
+        .where(
+            Conversation.user_id == user_id,
+            Repository.owner == owner,
+            Repository.name == name,
+        )
         .order_by(Conversation.id.desc())
     )
     return ApiResponse(
@@ -242,15 +253,17 @@ async def list_conversations(
 # first. Two queries (messages, then all their tool calls), not one per message.
 @app.get("/conversations/{conversation_id}/messages")
 async def list_messages(
-    conversation_id: UUID, session: Session
+    conversation_id: UUID, session: Session, user_id: CurrentUserId
 ) -> ApiResponse[list[MessageResponse]]:
     messages = await session.scalars(
         select(Message)
-        .where(Message.conversation_id == conversation_id)
+        .join(Conversation, Conversation.id == Message.conversation_id)
+        .where(Conversation.id == conversation_id, Conversation.user_id == user_id)
         .order_by(Message.id)
     )
     messages = messages.all()
-    # A chat is saved together with its first message, so no messages: no such chat
+    # A chat is saved together with its first message, so no messages: no such chat, or
+    # someone else's. The same 404 for both, so it doesn't reveal that the chat exists.
     if not messages:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
 
@@ -304,12 +317,14 @@ async def indexed_snapshot(owner: str, name: str) -> UUID:
 
 
 async def saved_question(
-    body: AskRequest, snapshot_id: Annotated[UUID, Depends(indexed_snapshot)]
+    body: AskRequest,
+    snapshot_id: Annotated[UUID, Depends(indexed_snapshot)],
+    user_id: CurrentUserId,
 ) -> Message:
     """The question, saved. A dependency for the same reason as indexed_snapshot: an
-    unknown conversation gets a JSON 404."""
+    unknown conversation, or someone else's, gets a JSON 404."""
     message = await conversations.save_question(
-        snapshot_id, body.question, body.conversation_id
+        user_id, snapshot_id, body.question, body.conversation_id
     )
     if message is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
@@ -375,7 +390,13 @@ def error_event(error: Exception) -> ServerSentEvent:
 # FastAPI's built-in SSE: the generator's yields become SSE messages, with
 # keep-alive pings every 15s. If the client disconnects, the generator is
 # cancelled, which stops the agent before its next LLM call.
-@app.post("/repos/{owner}/{name}/ask", response_class=EventSourceResponse)
+# SIGNED_IN runs before the other dependencies: for a visitor who isn't signed in,
+# nothing is looked up or saved.
+@app.post(
+    "/repos/{owner}/{name}/ask",
+    response_class=EventSourceResponse,
+    dependencies=SIGNED_IN,
+)
 async def ask(
     owner: str,
     name: str,

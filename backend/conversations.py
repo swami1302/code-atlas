@@ -19,15 +19,15 @@ HISTORY_LIMIT = 5
 
 
 async def save_question(
-    snapshot_id: UUID, question: str, conversation_id: UUID | None
+    user_id: UUID, snapshot_id: UUID, question: str, conversation_id: UUID | None
 ) -> Message | None:
-    """Save a question, in a new conversation if no id is given. None if there is no
-    such conversation about this repo."""
+    """Save a user's question, in a new conversation if no id is given. None if the
+    user has no such conversation about this repo."""
     async with SessionLocal() as session:
         snapshot = await session.get_one(RepoSnapshot, snapshot_id)
         if conversation_id is None:
             conversation = Conversation(
-                repository_id=snapshot.repository_id, title=question
+                repository_id=snapshot.repository_id, user_id=user_id, title=question
             )
             session.add(conversation)
             # Sends the INSERT now: the message needs the id Postgres gives it
@@ -36,6 +36,7 @@ async def save_question(
             conversation = await session.get(Conversation, conversation_id)
             if (
                 conversation is None
+                or conversation.user_id != user_id
                 or conversation.repository_id != snapshot.repository_id
             ):
                 return None

@@ -207,6 +207,11 @@ class IndexJob(Base):
     snapshot_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("repo_snapshots.id", ondelete="CASCADE")
     )
+    # Who added the repo, to limit new repos per user. NULL for jobs from before
+    # sign-in, or when the user is deleted: the repo is shared, so it stays.
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
     state: Mapped[str] = mapped_column(String(20), server_default="queued")
     attempts: Mapped[int] = mapped_column(server_default="0")
     error: Mapped[str | None] = mapped_column(Text)
@@ -228,6 +233,10 @@ class Conversation(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=UUIDV7)
     repository_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("repositories.id", ondelete="CASCADE"), index=True
+    )
+    # Whose chat it is: only this user can see it or add to it
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     # The first question, shown in the sidebar. Copied here so the sidebar doesn't
     # have to look up every chat's first message.
