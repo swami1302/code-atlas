@@ -58,6 +58,28 @@ export type Repo = {
 // Every backend response is wrapped: { success, message, data }
 type ApiResponse<T> = { success: boolean; message: string; data: T };
 
+// Same shape as UserResponse in backend/schemas.py
+export type User = { id: string; username: string; avatar_url: string };
+
+// A page to visit, not a request to send: the user has to see GitHub's own page
+export const SIGN_IN_URL = `${API_URL}/auth/github`;
+
+/** Who is signed in, or null for nobody. The cookies can't be read here, so we ask. */
+export async function getMe() {
+  try {
+    const response = await api.get<ApiResponse<User>>("/auth/me");
+    return response.data.data;
+  } catch (error) {
+    // Still a 401 after trying to renew the access token: a normal answer here
+    if (isAxiosError(error) && error.response?.status === 401) return null;
+    throw error;
+  }
+}
+
+export async function signOut() {
+  await api.post("/auth/sign-out");
+}
+
 export async function listRepos() {
   const response = await api.get<ApiResponse<Repo[]>>("/repos");
   return response.data.data;
