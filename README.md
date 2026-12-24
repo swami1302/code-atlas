@@ -89,6 +89,7 @@ code-atlas/
 - [uv](https://docs.astral.sh/uv/) and [pnpm](https://pnpm.io/) on your machine (the pre-commit hook runs outside Docker)
 - A [Neon](https://neon.tech) Postgres database and an [Upstash](https://upstash.com) Redis database (free tiers are enough)
 - A [Gemini](https://aistudio.google.com) API key (the free tier is enough for small repositories)
+- A [GitHub OAuth App](https://github.com/settings/applications/new) for signing in, with the callback URL `http://localhost:8000/auth/github/callback`
 - Optional: a [Voyage AI](https://www.voyageai.com) API key for the reranker. The account needs a payment method for usable rate limits; the first 200 million tokens are free
 
 ### Setup
@@ -116,6 +117,7 @@ Notes for `backend/.env`:
 
 - `DATABASE_URL` must use the asyncpg driver and the direct (non-pooler) Neon host: `postgresql+asyncpg://USER:PASSWORD@HOST/DATABASE?ssl=require`
 - `REDIS_URL` is the URL only, with `rediss://` for TLS, not the `redis-cli` command Upstash shows.
+- `JWT_SECRET` signs the sign-in tokens and needs at least 32 characters. Make one with `openssl rand -hex 32`.
 - Without `VOYAGE_API_KEY`, search works with RRF alone. With it, questions and the code found are sent to Voyage AI.
 
 ### Check that everything is connected

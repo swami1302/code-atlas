@@ -13,13 +13,13 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from redis.asyncio import Redis
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import distinct_on, insert
-from sqlalchemy.ext.asyncio import AsyncSession
 
+import auth
 import conversations
 import retrieval
 from agent import Answer, ToolCall, ToolDone, run_agent
 from config import settings
-from db import engine, get_session
+from db import Session, engine
 from errors import register_error_handlers
 from github import RepoError, resolve_repo
 from jobs import enqueue_index
@@ -58,6 +58,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(lifespan=lifespan)
 register_error_handlers(app)
+app.include_router(auth.router)
 # The MCP server (mcp_server.py): the agent's tools for MCP clients, at /mcp. A
 # route, not app.mount("/mcp"): a mount answers /mcp with a redirect to /mcp/, which
 # some MCP clients don't follow. The path reaches the MCP app unchanged, and its own
@@ -70,12 +71,12 @@ app.add_middleware(
     allow_origins=[settings.frontend_url],
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
+    # Lets the browser send the sign-in cookies along (auth.py)
+    allow_credentials=True,
 )
 
 # One shared client; it keeps its own connection pool to Upstash.
 redis = Redis.from_url(settings.redis_url)
-
-Session = Annotated[AsyncSession, Depends(get_session)]
 
 
 @app.get("/health")

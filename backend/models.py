@@ -3,6 +3,7 @@ from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -32,6 +33,43 @@ class Base(DeclarativeBase):
             "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
             "pk": "pk_%(table_name)s",
         }
+    )
+
+
+class User(Base):
+    """Someone who signed in with GitHub. No email and no GitHub token: nothing needs
+    them."""
+
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=UUIDV7)
+    # GitHub's number for the account. Who a user is depends on this, never on the
+    # username: that can be changed, and then taken by someone else.
+    github_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    # Only for the UI; updated at every sign-in
+    username: Mapped[str] = mapped_column(String)
+    avatar_url: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class RefreshToken(Base):
+    """One signed-in browser. Gets it new access tokens (JWTs) until it expires; signing
+    out deletes the row."""
+
+    __tablename__ = "refresh_tokens"
+
+    # SHA-256 of the token, as hex. The token itself is only in the browser's cookie,
+    # so a leaked database doesn't let anyone sign in. The primary key, since a row is
+    # only ever looked up by it.
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )
 
 

@@ -11,3 +11,4 @@ node_modules/
 
 # macOS folder metadata
 .DS_Store
+/assets/

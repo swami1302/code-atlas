@@ -1,9 +1,11 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     # Real environment variables win over .env (used in Docker/AWS later)
-    model_config = SettingsConfigDict(env_file=".env")
+    # hide_input_in_errors: an invalid secret must not be printed in the logs
+    model_config = SettingsConfigDict(env_file=".env", hide_input_in_errors=True)
 
     database_url: str
     redis_url: str
@@ -16,11 +18,17 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     llm_api_key: str
     llm_model: str
-    # Voyage AI key for the reranker. Optional: only the search benchmark uses it
+    # Voyage AI key for the search reranker. Optional: without it, search uses RRF order
     voyage_api_key: str = ""
     # The site allowed to call this API from a browser (CORS). Must match exactly:
     # http://127.0.0.1:3000 counts as a different site
     frontend_url: str = "http://localhost:3000"
+    # The GitHub OAuth App behind "Sign in with GitHub"
+    github_client_id: str
+    github_client_secret: str
+    # Signs the access tokens (JWT). Whoever knows it can sign in as anyone, so it has
+    # no default, and a short, guessable one stops the app from starting.
+    jwt_secret: str = Field(min_length=32)
 
 
 settings = Settings()

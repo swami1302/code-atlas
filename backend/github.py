@@ -4,6 +4,8 @@ from pathlib import Path
 
 import httpx
 
+from config import settings
+
 GITHUB_API = "https://api.github.com"
 
 # Protects the worker's disk and memory from huge repositories
@@ -89,6 +91,43 @@ async def _get(client: httpx.AsyncClient, path: str) -> dict:
         raise RepoError("GitHub API rate limit hit; try again later")
     response.raise_for_status()
     return response.json()
+
+
+@dataclass(frozen=True)
+class GitHubUser:
+    id: int
+    username: str
+    avatar_url: str
+
+
+async def fetch_signed_in_user(code: str) -> GitHubUser:
+    """Swap the one-time code from a sign-in for the user it belongs to. The GitHub
+    token is used for one request and never saved."""
+    async with httpx.AsyncClient(
+        headers={"Accept": "application/json"}, timeout=10
+    ) as client:
+        response = await client.post(
+            "https://github.com/login/oauth/access_token",
+            data={
+                "client_id": settings.github_client_id,
+                # Proves it is us: the code alone, if stolen, is worth nothing
+                "client_secret": settings.github_client_secret,
+                "code": code,
+            },
+        )
+        response.raise_for_status()
+        # A bad code (used before, expired, made up) also gets status 200, with an
+        # "error" instead of a token
+        body = response.json()
+        if "access_token" not in body:
+            raise RuntimeError(f"GitHub refused the code: {body.get('error')}")
+        response = await client.get(
+            f"{GITHUB_API}/user",
+            headers={"Authorization": f"Bearer {body['access_token']}"},
+        )
+        response.raise_for_status()
+        user = response.json()
+    return GitHubUser(user["id"], user["login"], user["avatar_url"])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,14 @@ class ApiResponse[T](BaseModel):
     data: T | None = None
 
 
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)  # built from a User row
+
+    id: UUID
+    username: str
+    avatar_url: str
+
+
 class AddRepoRequest(BaseModel):
     url: str
 
