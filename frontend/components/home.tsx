@@ -11,17 +11,24 @@ import { Input } from "@/components/ui/input";
 import {
   addRepo,
   errorMessage,
+  getMe,
   isIndexing,
   listRepos,
   repoPath,
   type Repo,
 } from "@/lib/api";
-import { QUERY_GET_REPO, QUERY_GET_REPOS } from "@/lib/query.constant";
+import {
+  QUERY_GET_ME,
+  QUERY_GET_REPO,
+  QUERY_GET_REPOS,
+} from "@/lib/query.constant";
 import { useRepo } from "@/lib/use-repo";
 
 export function Home() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  // The same key as in Account, so both share one request
+  const me = useQuery({ queryKey: [QUERY_GET_ME], queryFn: getMe });
   const [url, setUrl] = useState("");
   // The repo just added, while we wait for its indexing to finish
   const [waitingFor, setWaitingFor] = useState<Repo | null>(null);
@@ -42,6 +49,19 @@ export function Home() {
       else setWaitingFor(repo);
     },
   });
+
+  // Every repo route needs a signed-in user, so don't ask for the list before we know.
+  // When the backend is down, me has no data: RepoList then shows the error.
+  if (me.isPending) {
+    return <p className="text-sm text-muted-foreground">Loading…</p>;
+  }
+  if (me.data === null) {
+    return (
+      <p className="text-muted-foreground">
+        Sign in to add a repository and ask questions about it.
+      </p>
+    );
+  }
 
   return (
     <>

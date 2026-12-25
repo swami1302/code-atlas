@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -10,14 +10,15 @@ import { cn } from "@/lib/utils";
 
 /** The sign-in button, or who is signed in and a sign-out button. */
 export function Account() {
-  const queryClient = useQueryClient();
   const me = useQuery({ queryKey: [QUERY_GET_ME], queryFn: getMe });
   // The backend sends a failed or cancelled sign-in back to /?sign_in=failed
   const failed = useSearchParams().get("sign_in") === "failed";
 
   const leave = useMutation({
     mutationFn: signOut,
-    onSuccess: () => queryClient.setQueryData([QUERY_GET_ME], null),
+    // A full page load empties the memory, so the next person to sign in here can't
+    // see this user's cached chats
+    onSuccess: () => window.location.reload(),
   });
 
   // undefined: still loading, or no answer from the backend
