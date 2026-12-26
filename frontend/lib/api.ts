@@ -53,6 +53,8 @@ export type Repo = {
   commit_sha: string;
   job_id: string;
   state: "queued" | "processing" | "completed" | "failed";
+  // Waiting for tomorrow's embedding quota. Its chat is open: see worker.py's pause()
+  paused: boolean;
 };
 
 // Every backend response is wrapped: { success, message, data }
@@ -114,8 +116,11 @@ export async function getMessages(conversationId: string) {
   return response.data.data;
 }
 
+/** Worth waiting for. Not when paused: that takes until tomorrow. */
 export function isIndexing(repo: Repo) {
-  return repo.state === "queued" || repo.state === "processing";
+  return (
+    !repo.paused && (repo.state === "queued" || repo.state === "processing")
+  );
 }
 
 export function repoPath(repo: Pick<Repo, "owner" | "name">) {

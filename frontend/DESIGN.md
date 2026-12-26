@@ -152,7 +152,8 @@ Keep the existing `@import "shadcn/tailwind.css"`; the design's own snippet leav
 - Errors say what happened and what to do: "Can't reach the server. Check your connection, then try
   again."
 - Empty states invite an action: "No repositories yet. Paste a public GitHub URL above."
-- Repo states: Queued, Indexing, Ready, Failed.
+- Repo states: Queued, Indexing, Paused, Ready, Failed.
+- Paused, above the chat: "Indexing paused. Answers may miss some code until it continues."
 - New chat: "Ask anything about this repository. Answers cite the file and lines they came from."
 - Search limit: "The search hit its limit, so this answer may be incomplete. Ask about one area to
   search it fully."
@@ -163,18 +164,18 @@ Keep the existing `@import "shadcn/tailwind.css"`; the design's own snippet leav
 The design shows things the backend doesn't do. Suggested on 2026-12-24; change any row before its
 screen is built.
 
-| Design                                | Today                                  | We do                         |
-| ------------------------------------- | -------------------------------------- | ----------------------------- |
-| "You can ask while it indexes"        | The first indexing has to finish first | Leave the sentence out        |
-| "Indexing 1,240 of 3,580 files"       | No progress in the API                 | Only "Indexing"               |
-| Reason for a failed repo              | No reason in the API                   | Generic text, with Retry      |
-| Uncited lines around the cited code   | The API sends only the cited lines     | Only the cited lines          |
-| Half an answer after Stop             | The answer arrives in one piece        | The steps, then "Stopped."    |
-| "Your repositories"                   | Repositories are shared by all users   | "Repositories"                |
-| "Try again" reruns in place           | It asks again as a new message         | Keep ours                     |
-| No token counts                       | Shown per answer and per chat          | Keep them, as small grey text |
-| "Try it on a public repo", signed out | Asking will require signing in         | Leave the button out          |
-| Privacy link                          | No such page                           | Leave it out                  |
+| Design                                | Today                                | We do                         |
+| ------------------------------------- | ------------------------------------ | ----------------------------- |
+| "You can ask while it indexes"        | Only once it finishes or pauses      | Leave the sentence out        |
+| "Indexing 1,240 of 3,580 files"       | No progress in the API               | Only "Indexing"               |
+| Reason for a failed repo              | No reason in the API                 | Generic text, with Retry      |
+| Uncited lines around the cited code   | The API sends only the cited lines   | Only the cited lines          |
+| Half an answer after Stop             | The answer arrives in one piece      | The steps, then "Stopped."    |
+| "Your repositories"                   | Repositories are shared by all users | "Repositories"                |
+| "Try again" reruns in place           | It asks again as a new message       | Keep ours                     |
+| No token counts                       | Shown per answer and per chat        | Keep them, as small grey text |
+| "Try it on a public repo", signed out | Asking will require signing in       | Leave the button out          |
+| Privacy link                          | No such page                         | Leave it out                  |
 
 ## Build order
 

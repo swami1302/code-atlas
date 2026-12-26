@@ -24,18 +24,20 @@ After rebuilding one, update that entry and delete its target entry.
 ### Page header bar
 
 File: components/chat.tsx, components/code-viewer.tsx, components/chat-sidebar.tsx
-Last updated: 2026-12-12
+Last updated: 2026-12-26
 
-| Property     | Class                                         |
-| ------------ | --------------------------------------------- |
-| Border       | `border-b`                                    |
-| Title        | `text-sm font-medium` (`font-mono` for paths) |
-| Spacing      | `h-12 px-4`                                   |
-| Icons, links | `text-muted-foreground hover:text-foreground` |
+| Property     | Class                                              |
+| ------------ | -------------------------------------------------- |
+| Border       | `border-b`                                         |
+| Title        | `text-sm font-medium` (`font-mono` for paths)      |
+| Spacing      | `h-12 px-4`                                        |
+| Icons, links | `text-muted-foreground hover:text-foreground`      |
+| Note below   | `border-b px-4 py-2 text-sm text-muted-foreground` |
 
 **Pattern notes:** `h-12` on every bar (chat, code viewer, chat sidebar), so they line up
 side by side. Icon-only buttons in a bar: `Button size="icon" variant="ghost"` with an
-`aria-label`.
+`aria-label`. A sentence about the whole page ("Indexing paused…") is a note below the bar
+with `role="status"`, not text in the bar: there it would squeeze the title on a phone.
 
 ### Account (sign-in button, signed-in user)
 
@@ -57,16 +59,16 @@ Without it, the base `border-transparent` wins and the outline is invisible.
 ### List with links
 
 File: components/home.tsx (RepoList)
-Last updated: 2026-12-08
+Last updated: 2026-12-26
 
-| Property    | Class                                          |
-| ----------- | ---------------------------------------------- |
-| Border      | `divide-y border`                              |
-| Radius      | `rounded-lg`                                   |
-| Heading     | `text-sm font-medium`                          |
-| Row         | `px-4 py-3 text-sm`                            |
-| Hover       | `hover:bg-muted`                               |
-| State badge | `Badge` `secondary`; `destructive` when failed |
+| Property    | Class                                                           |
+| ----------- | --------------------------------------------------------------- |
+| Border      | `divide-y border`                                               |
+| Radius      | `rounded-lg`                                                    |
+| Heading     | `text-sm font-medium`                                           |
+| Row         | `px-4 py-3 text-sm`                                             |
+| Hover       | `hover:bg-muted`                                                |
+| State badge | `Badge` `secondary`, also for Paused; `destructive` when failed |
 
 ### Chat message
 

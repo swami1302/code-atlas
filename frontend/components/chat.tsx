@@ -203,6 +203,14 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
             </span>
           )}
         </header>
+        {repo?.paused && (
+          <p
+            role="status"
+            className="border-b px-4 py-2 text-sm text-muted-foreground"
+          >
+            Indexing paused. Answers may miss some code until it continues.
+          </p>
+        )}
 
         <div className="flex-1 overflow-y-auto px-4">
           <div className="mx-auto flex max-w-3xl flex-col gap-8 py-6">

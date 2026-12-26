@@ -45,7 +45,7 @@ export function Home() {
       // Saved under useRepo's key, so waiting starts from this status
       queryClient.setQueryData([QUERY_GET_REPO, repo.owner, repo.name], repo);
       queryClient.invalidateQueries({ queryKey: [QUERY_GET_REPOS] });
-      if (repo.state === "completed") openChat(repo);
+      if (repo.state === "completed" || repo.paused) openChat(repo);
       else setWaitingFor(repo);
     },
   });
@@ -98,7 +98,7 @@ export function Home() {
   );
 }
 
-/** "Indexing…" until the repo is ready, then opens its chat. */
+/** "Indexing…" until the repo is ready or paused, then opens its chat. */
 function Waiting({
   repo,
   onReady,
@@ -112,10 +112,10 @@ function Waiting({
   useEffect(() => {
     if (isIndexing(data)) return;
     queryClient.invalidateQueries({ queryKey: [QUERY_GET_REPOS] });
-    if (data.state === "completed") onReady(data);
+    if (data.state !== "failed") onReady(data);
     // Only a new status matters; onReady is a new function on every render
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.state]);
+  }, [data.state, data.paused]);
 
   if (data.state === "failed") {
     return (
@@ -176,7 +176,7 @@ function RepoList() {
               <Badge
                 variant={repo.state === "failed" ? "destructive" : "secondary"}
               >
-                {STATE_LABELS[repo.state]}
+                {repo.paused ? "Paused" : STATE_LABELS[repo.state]}
               </Badge>
             </Link>
           </li>
