@@ -49,6 +49,8 @@ class RepoResponse(BaseModel):
     commit_sha: str
     job_id: UUID
     state: str
+    # Waiting for tomorrow's embedding quota; chat is already open
+    paused: bool
 
 
 class ConversationResponse(BaseModel):

@@ -89,7 +89,8 @@ class Repository(Base):
     owner: Mapped[str] = mapped_column(String)
     name: Mapped[str] = mapped_column(String)
     default_branch: Mapped[str] = mapped_column(String)
-    # The live snapshot chat uses; switched in one UPDATE when a re-index completes.
+    # The live snapshot chat uses; switched in one UPDATE when its indexing completes. A
+    # new repo gets it already when its indexing pauses (worker.py).
     # use_alter: the two tables reference each other, so this FK is added after both exist.
     # Autogenerate gets this wrong: migrations must add it with op.create_foreign_key.
     current_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(

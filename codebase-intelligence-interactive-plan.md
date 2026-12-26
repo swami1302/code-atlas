@@ -337,6 +337,17 @@ measured with the documented dataset and method.
 -   [ ] Add tests for unauthenticated access and cross-user access.
 -   [ ] Optional, only if needed: email/password (Argon2id) or Google
     sign-in.
+-   [ ] After the full frontend is built: "Connect to your agent", so
+    every user can add our MCP server to Claude Code or another agent.
+    Until then `/mcp` has no sign-in and is for the owner only: it is
+    off unless `MCP_ENABLED=true`.
+    -   A page where a signed-in user creates a personal key and copies
+        a ready command (`claude mcp add ... --header "Authorization:
+        Bearer <key>"`). The key is shown once and can be revoked.
+    -   A table for the keys that stores only their hash, like the
+        refresh tokens.
+    -   `/mcp` answers 401 without a valid key, and counts each user's
+        calls against a daily limit.
 
 **Security note:** Signing in does not automatically grant repository
 access. Request the minimum GitHub permissions, validate OAuth state,
@@ -348,8 +359,11 @@ and never expose provider tokens to the browser.
 -   [ ] Build an import/reference graph for selected languages.
 -   [ ] Add symbol and call lookup to support trace and impact
     questions, as a new agent tool (`find_references`).
--   [ ] Re-index when new commits arrive (GitHub compare API or
-    webhook), reusing unchanged chunks by content hash.
+-   [ ] "Update" button: the chat page shows "New commit available" when
+    GitHub's latest commit differs from the indexed one, and a click
+    indexes it, reusing unchanged chunks by content hash. Not a webhook
+    (only a repo's owner can set one up) or a daily check (it would use
+    the shared quota for repos nobody asks about).
 -   [ ] Show indexing progress and failures in the UI.
 -   [ ] Add thumbs-up/down feedback and an error-reporting workflow.
 -   [ ] Red-team prompt injection in repository comments and README

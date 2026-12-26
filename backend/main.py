@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import distinct_on, insert
 
 import auth
 import conversations
+import limits
 import retrieval
 from agent import Answer, ToolCall, ToolDone, run_agent
 from auth import CurrentUserId
@@ -63,8 +64,11 @@ app.include_router(auth.router)
 # The MCP server (mcp_server.py): the agent's tools for MCP clients, at /mcp. A
 # route, not app.mount("/mcp"): a mount answers /mcp with a redirect to /mcp/, which
 # some MCP clients don't follow. The path reaches the MCP app unchanged, and its own
-# endpoint is /mcp too.
-app.add_route("/mcp", mcp.streamable_http_app(), include_in_schema=False)
+# endpoint is /mcp too. Built also when it is off, because lifespan needs the session
+# manager this creates; without the route, nobody can reach it.
+mcp_app = mcp.streamable_http_app()
+if settings.mcp_enabled:
+    app.add_route("/mcp", mcp_app, include_in_schema=False)
 # Lets the frontend's pages read our responses: to a browser, port 3000 and port 8000
 # are different sites. It only adds headers, so the SSE stream is not buffered.
 app.add_middleware(
@@ -114,6 +118,7 @@ async def add_repo(
     except RepoError as e:
         logger.warning("Rejected repo %s: %s", body.url, e)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+    await limits.check_repo(session, user_id, ref)
 
     # Upserts: the UNIQUE constraints make re-submitting the same repo/commit reuse
     # the existing rows. DO UPDATE (not DO NOTHING) so RETURNING always gives a row.
@@ -177,7 +182,7 @@ async def add_repo(
 # Every repo with its newest snapshot and that snapshot's job. DISTINCT ON keeps the
 # first row of each repo; the ORDER BY makes that the newest snapshot, and lists the
 # newest repos first (uuidv7 ids sort by time). It doesn't use current_snapshot_id:
-# that stays empty until the first indexing is done.
+# that stays empty until the first indexing is done or paused.
 NEWEST_SNAPSHOTS = (
     select(Repository, RepoSnapshot, IndexJob)
     .join(RepoSnapshot, RepoSnapshot.repository_id == Repository.id)
@@ -199,6 +204,8 @@ def repo_response(
         commit_sha=snapshot.commit_sha,
         job_id=job.id,
         state=job.state,
+        # Only worker.py's pause() leaves a reason on a queued job
+        paused=job.state == "queued" and job.error is not None,
     )
 
 

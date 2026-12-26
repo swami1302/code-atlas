@@ -1,13 +1,16 @@
 import asyncio
 import logging
 import signal
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from bullmq import Job, Worker
-from sqlalchemy import update
+from bullmq.custom_errors import DelayedError
+from sqlalchemy import ColumnElement, Update, or_, update
 
 from config import settings
 from db import SessionLocal
+from embedding import DailyQuotaError
 from indexing import index_snapshot
 from jobs import INDEX_QUEUE
 from log import setup_logging
@@ -26,24 +29,32 @@ async def set_job(snapshot_id: UUID, **values) -> None:
         await session.commit()
 
 
+def switch_chat(snapshot_id: UUID, when: ColumnElement[bool]) -> Update:
+    """Make this snapshot the one chat searches, if its repo passes `when`."""
+    # UPDATE repositories ... FROM repo_snapshots: the repo this snapshot is of
+    return (
+        update(Repository)
+        .where(Repository.id == RepoSnapshot.repository_id)
+        .where(RepoSnapshot.id == snapshot_id, when)
+        .values(current_snapshot_id=snapshot_id)
+    )
+
+
 async def complete(snapshot_id: UUID) -> None:
     """Mark the job completed and make this snapshot the one chat searches, in one
     transaction: both change together or neither does. The repo switches from its
-    old snapshot to the new one in a single UPDATE, so a search never sees a
-    half-indexed snapshot."""
+    old snapshot to the new one in a single UPDATE."""
+    # Never back to an older one: after a pause, an old commit can finish after a newer
+    # one. uuidv7 ids sort by time, so a smaller id is an older snapshot.
+    current = Repository.current_snapshot_id
+    newer = or_(current.is_(None), current < snapshot_id)
     async with SessionLocal() as session:
         await session.execute(
             update(IndexJob)
             .where(IndexJob.snapshot_id == snapshot_id)
             .values(state="completed", error=None)
         )
-        # UPDATE repositories ... FROM repo_snapshots: the repo this snapshot is of
-        await session.execute(
-            update(Repository)
-            .where(Repository.id == RepoSnapshot.repository_id)
-            .where(RepoSnapshot.id == snapshot_id)
-            .values(current_snapshot_id=snapshot_id)
-        )
+        await session.execute(switch_chat(snapshot_id, newer))
         await session.commit()
 
 
@@ -78,9 +89,33 @@ def on_failed(job: Job, error: Exception) -> None:
     task.add_done_callback(pending.discard)
 
 
+async def pause(job: Job, token: str, snapshot_id: UUID, wait: int) -> None:
+    """Put the running job back in the queue, to continue in `wait` seconds. Its
+    embeddings so far are saved, so the next run only does the rest. Not a failure:
+    it uses up no attempt, in Postgres (- 1 undoes the + 1 in process) or in BullMQ.
+
+    A new repo's chat opens now instead of days later: its chunks are saved, so keyword
+    search works. A repo that already has a snapshot keeps it until this one is done."""
+    until = datetime.now(UTC) + timedelta(seconds=wait)
+    message = f"Daily embedding quota used up, continues at {until:%Y-%m-%d %H:%M} UTC"
+    async with SessionLocal() as session:
+        # queued with an error means paused: main.py's repo_response relies on it
+        await session.execute(
+            update(IndexJob)
+            .where(IndexJob.snapshot_id == snapshot_id)
+            .values(state="queued", attempts=IndexJob.attempts - 1, error=message)
+        )
+        first = Repository.current_snapshot_id.is_(None)
+        await session.execute(switch_chat(snapshot_id, first))
+        await session.commit()
+    await job.moveToDelayed(round(until.timestamp() * 1000), token)
+    logger.info("Snapshot %s paused: %s", snapshot_id, message)
+
+
 async def process(job: Job, token: str) -> None:
     """Called by BullMQ once per attempt. Raising an error makes BullMQ retry
-    (until job.attempts is used up); returning normally completes the job."""
+    (until job.attempts is used up); returning normally completes the job.
+    DelayedError is the exception: it says that the job was paused."""
     snapshot_id = UUID(job.data["snapshot_id"])
 
     # attempts + 1 in SQL: counts every run, also across manual retries
@@ -91,6 +126,9 @@ async def process(job: Job, token: str) -> None:
         # renewing the job's lock, so BullMQ would wait forever: give up instead
         async with asyncio.timeout(ATTEMPT_TIMEOUT):
             await index_snapshot(snapshot_id)
+    except DailyQuotaError as e:
+        await pause(job, token, snapshot_id, e.wait)
+        raise DelayedError from e
     except Exception:
         # The traceback; on_failed writes the failure to Postgres
         logger.exception("Snapshot %s: attempt failed", snapshot_id)

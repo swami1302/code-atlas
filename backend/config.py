@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     # Signs the access tokens (JWT). Whoever knows it can sign in as anyone, so it has
     # no default, and a short, guessable one stops the app from starting.
     jwt_secret: str = Field(min_length=32)
+    # Limits per user, over the last 24 hours (limits.py)
+    questions_per_day: int = 20
+    repos_per_day: int = 3
+    # Serve the search tools at /mcp. Off unless asked for: it has no sign-in, so anyone
+    # who can reach it uses our embedding quota and Voyage credit, without limits.
+    mcp_enabled: bool = False
 
 
 settings = Settings()

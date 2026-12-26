@@ -18,7 +18,8 @@ from models import Chunk, ChunkEmbedding, Repository
 # Hybrid search over one snapshot's chunks: keyword search and vector search each
 # find their best candidates, and a reranker sorts everything either side found.
 # Without the reranker (no key, or Voyage failed), Reciprocal Rank Fusion merges the
-# two rankings instead. The search_code tool (and single-shot RAG) call search().
+# two rankings instead. Without the question's vector (Gemini's quota is used up),
+# keyword search works alone. The search_code tool (and single-shot RAG) call search().
 
 logger = logging.getLogger(__name__)
 
@@ -147,16 +148,30 @@ async def rerank(query: str, documents: list[str]) -> list[float]:
 
 async def search(snapshot_id: UUID, query: str, k: int = 8) -> list[Result]:
     """The k best chunks of one snapshot for a question, best first."""
-    query_vector = await embedding.embed_query(query)
+    try:
+        query_vector = await embedding.embed_query(query)
+    except Exception:
+        # Usually the free tier's quota, which indexing shares: 1,000 texts a day.
+        # Keyword search runs in Postgres and needs no quota.
+        logger.exception("Embedding the query failed, using keyword search only")
+        query_vector = None
     async with SessionLocal() as session:
+        # All queries below see the database as it was at the first one. A paused job
+        # that continues replaces the chunks of a snapshot that chat already searches:
+        # without this, the ids found here could be gone when we load them.
+        await session.connection(
+            execution_options={"isolation_level": "REPEATABLE READ"}
+        )
         keyword_ids = await keyword_search(session, snapshot_id, query)
-        vector_ids = await vector_search(session, snapshot_id, query_vector)
+        vector_ids = []
+        if query_vector is not None:
+            vector_ids = await vector_search(session, snapshot_id, query_vector)
         # Every chunk either side found (up to 2 x CANDIDATES), RRF scored
         scores = rrf(vector_ids, keyword_ids)
         chunks = await session.scalars(select(Chunk).where(Chunk.id.in_(scores)))
         by_id = {chunk.id: chunk for chunk in chunks}
 
-    if settings.voyage_api_key:
+    if settings.voyage_api_key and scores:  # keyword search alone can find nothing
         # All of them, not only RRF's best: a chunk fusion ranked low gets a second
         # chance. The same text the embedding saw: path, symbol, code.
         found = list(scores)

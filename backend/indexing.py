@@ -80,6 +80,10 @@ SKIP_DIRS = {
 LOCKFILES = {"pnpm-lock.yaml"}
 # Real source files are rarely this big; bigger ones are usually generated or data
 MAX_FILE_BYTES = 500_000
+# Every chunk is one embedding, and Gemini's free tier gives 1,000 a day: a repo of
+# this size takes about 5 days (worker.py pauses the job in between).
+# fastapi/full-stack-fastapi-template, a normal project, has about 1,000.
+MAX_CHUNKS = 5_000
 
 
 async def get_snapshot_ref(snapshot_id: UUID) -> tuple[str, str, str]:
@@ -286,6 +290,10 @@ async def index_snapshot(snapshot_id: UUID) -> None:
             dict(Counter(language for _, language, _ in chunks)),
             max(sizes, default=0),
             sum(sizes) // max(len(sizes), 1),
+        )
+    if len(chunks) > MAX_CHUNKS:  # before anything is saved or embedded
+        raise UnrecoverableError(
+            f"Repository is too large: {len(chunks)} chunks, the limit is {MAX_CHUNKS}"
         )
 
     # Outside the with block: the temp folder is no longer needed

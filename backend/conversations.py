@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import select, update
 
+import limits
 from agent import ToolDone
 from db import SessionLocal
 from models import Conversation, Message, RepoSnapshot, ToolCallLog
@@ -22,8 +23,10 @@ async def save_question(
     user_id: UUID, snapshot_id: UUID, question: str, conversation_id: UUID | None
 ) -> Message | None:
     """Save a user's question, in a new conversation if no id is given. None if the
-    user has no such conversation about this repo."""
+    user has no such conversation about this repo. A 429 if they have no questions
+    left."""
     async with SessionLocal() as session:
+        await limits.check_questions(session, user_id)
         snapshot = await session.get_one(RepoSnapshot, snapshot_id)
         if conversation_id is None:
             conversation = Conversation(
