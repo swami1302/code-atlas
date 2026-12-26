@@ -1,85 +1,100 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import {
+  Check,
+  CircleAlert,
+  Clock,
+  Loader2,
+  Pause,
+  RotateCw,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { ErrorText } from "@/components/error-text";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   addRepo,
   errorMessage,
-  getMe,
   isIndexing,
   listRepos,
   repoPath,
   type Repo,
 } from "@/lib/api";
-import {
-  QUERY_GET_ME,
-  QUERY_GET_REPO,
-  QUERY_GET_REPOS,
-} from "@/lib/query.constant";
-import { useRepo } from "@/lib/use-repo";
+import { QUERY_GET_REPOS } from "@/lib/query.constant";
 
+const EXAMPLE = "swami1302/workflow_automation";
+
+/** The URL field and the list of repositories, with each one's indexing state. */
 export function Home() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  // The same key as in Account, so both share one request
-  const me = useQuery({ queryKey: [QUERY_GET_ME], queryFn: getMe });
   const [url, setUrl] = useState("");
-  // The repo just added, while we wait for its indexing to finish
-  const [waitingFor, setWaitingFor] = useState<Repo | null>(null);
+  // The repo just added: its chat opens by itself once it can answer
+  const [waitingFor, setWaitingFor] = useState<string | null>(null);
 
-  function openChat(repo: Repo) {
-    setWaitingFor(null);
-    router.push(repoPath(repo));
-  }
+  const repos = useQuery({
+    queryKey: [QUERY_GET_REPOS],
+    queryFn: listRepos,
+    // While something is being indexed, ask again every 3 seconds
+    refetchInterval: (query) =>
+      query.state.data?.some(isIndexing) ? 3000 : false,
+  });
 
   const add = useMutation({
     mutationFn: addRepo,
     onSuccess: (repo) => {
       setUrl("");
-      // Saved under useRepo's key, so waiting starts from this status
-      queryClient.setQueryData([QUERY_GET_REPO, repo.owner, repo.name], repo);
+      setWaitingFor(repo.repository_id);
+      // Into the list right away, over its old state: a repo that was "Ready" at an
+      // older commit is being indexed again now
+      queryClient.setQueryData<Repo[]>([QUERY_GET_REPOS], (all = []) =>
+        all.some((r) => r.repository_id === repo.repository_id)
+          ? all.map((r) => (r.repository_id === repo.repository_id ? repo : r))
+          : [repo, ...all],
+      );
       queryClient.invalidateQueries({ queryKey: [QUERY_GET_REPOS] });
-      if (repo.state === "completed" || repo.paused) openChat(repo);
-      else setWaitingFor(repo);
     },
   });
 
-  // Every repo route needs a signed-in user, so don't ask for the list before we know.
-  // When the backend is down, me has no data: RepoList then shows the error.
-  if (me.isPending) {
-    return <p className="text-sm text-muted-foreground">Loading…</p>;
-  }
-  if (me.data === null) {
-    return (
-      <p className="text-muted-foreground">
-        Sign in to add a repository and ask questions about it.
-      </p>
-    );
-  }
+  const waited = repos.data?.find((r) => r.repository_id === waitingFor);
+  const openPath =
+    waited && !isIndexing(waited) && waited.state !== "failed"
+      ? repoPath(waited)
+      : null;
+  useEffect(() => {
+    if (openPath) router.push(openPath);
+  }, [openPath, router]);
+  // Next hides a page you leave instead of removing it, and brings it back as it was.
+  // Without this, the Back button would open the chat again right away.
+  useEffect(() => () => setWaitingFor(null), []);
 
   return (
     <>
       <form
-        className="flex flex-col gap-2"
+        className="mt-6"
+        // Our own message below the field, not the browser's popup
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          add.mutate(url);
+          if (url.trim()) add.mutate(url);
         }}
       >
         <div className="flex gap-2">
           <Input
             type="url"
-            required
             aria-label="GitHub repository URL"
+            aria-invalid={add.isError}
+            aria-describedby={add.isError ? "url-error" : undefined}
             placeholder="https://github.com/owner/repo"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              if (add.isError) add.reset();
+            }}
           />
           <Button type="submit" disabled={add.isPending}>
             {add.isPending && <Loader2 className="animate-spin" />}
@@ -87,101 +102,130 @@ export function Home() {
           </Button>
         </div>
         {add.isError && (
-          <p role="alert" className="text-sm text-destructive">
+          <ErrorText id="url-error" className="mt-2">
             {errorMessage(add.error)}
-          </p>
+          </ErrorText>
         )}
-        {waitingFor && <Waiting repo={waitingFor} onReady={openChat} />}
       </form>
-      <RepoList />
+
+      {repos.isPending && (
+        <p className="mt-8 text-sm text-muted-foreground">Loading…</p>
+      )}
+      {repos.isError && (
+        <ErrorText className="mt-8">{errorMessage(repos.error)}</ErrorText>
+      )}
+      {repos.data?.length === 0 && (
+        <div className="mt-8 rounded-xl border border-dashed border-input px-6 py-10 text-center text-sm">
+          <p className="font-medium">No repositories yet</p>
+          <p className="mt-1 text-muted-foreground">
+            Paste a public GitHub URL above. Indexing starts right away.
+          </p>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-3"
+            disabled={add.isPending}
+            onClick={() => add.mutate(EXAMPLE)}
+          >
+            Try {EXAMPLE}
+          </Button>
+        </div>
+      )}
+      {repos.data && repos.data.length > 0 && (
+        <ul className="mt-8 divide-y rounded-xl border bg-card text-sm">
+          {repos.data.map((repo) => (
+            <li
+              key={repo.repository_id}
+              className="first:*:rounded-t-xl last:*:rounded-b-xl"
+            >
+              {repo.state === "failed" ? (
+                <FailedRow
+                  repo={repo}
+                  retrying={add.isPending}
+                  onRetry={() => add.mutate(`${repo.owner}/${repo.name}`)}
+                />
+              ) : (
+                <Link
+                  href={repoPath(repo)}
+                  className="flex items-center gap-3 px-4 py-3 hover:bg-muted"
+                >
+                  <span className="min-w-0 flex-1">
+                    <RepoName repo={repo} />
+                    {repo === waited && isIndexing(repo) && (
+                      <span className="block text-muted-foreground">
+                        This can take a few minutes. The chat opens by itself.
+                      </span>
+                    )}
+                  </span>
+                  <StateBadge repo={repo} />
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }
 
-/** "Indexing…" until the repo is ready or paused, then opens its chat. */
-function Waiting({
+function FailedRow({
   repo,
-  onReady,
+  retrying,
+  onRetry,
 }: {
   repo: Repo;
-  onReady: (repo: Repo) => void;
+  retrying: boolean;
+  onRetry: () => void;
 }) {
-  const queryClient = useQueryClient();
-  const { data = repo } = useRepo(repo.owner, repo.name);
-
-  useEffect(() => {
-    if (isIndexing(data)) return;
-    queryClient.invalidateQueries({ queryKey: [QUERY_GET_REPOS] });
-    if (data.state !== "failed") onReady(data);
-    // Only a new status matters; onReady is a new function on every render
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.state, data.paused]);
-
-  if (data.state === "failed") {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        Indexing {repo.owner}/{repo.name} failed. Add it again to retry.
-      </p>
-    );
-  }
   return (
-    <p
-      role="status"
-      className="flex items-center gap-2 text-sm text-muted-foreground"
-    >
-      <Loader2 className="size-4 animate-spin" />
-      Indexing {repo.owner}/{repo.name}… this can take a few minutes.
-    </p>
+    <div className="flex items-start gap-3 px-4 py-3">
+      <span className="min-w-0 flex-1">
+        {/* Still a link: when only the newest commit failed, the older version of the
+            repo keeps working */}
+        <Link href={repoPath(repo)} className="block rounded-sm">
+          <RepoName repo={repo} />
+        </Link>
+        <span className="block text-destructive">
+          Indexing failed. Retry to start it again.
+        </span>
+      </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="-my-1"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        <RotateCw className="size-3.5" /> Retry
+      </Button>
+      <StateBadge repo={repo} />
+    </div>
   );
 }
 
-const STATE_LABELS = {
-  queued: "Queued",
-  processing: "Indexing",
-  completed: "Ready",
-  failed: "Failed",
-};
-
-function RepoList() {
-  const repos = useQuery({ queryKey: [QUERY_GET_REPOS], queryFn: listRepos });
-
-  if (repos.isPending) {
-    return <p className="text-sm text-muted-foreground">Loading…</p>;
-  }
-  if (repos.isError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {errorMessage(repos.error)}
-      </p>
-    );
-  }
-  if (repos.data.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">No repositories yet.</p>
-    );
-  }
+function RepoName({ repo }: { repo: Repo }) {
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium">Repositories</h2>
-      <ul className="divide-y rounded-lg border">
-        {repos.data.map((repo) => (
-          <li key={repo.repository_id}>
-            <Link
-              href={repoPath(repo)}
-              className="flex items-center justify-between gap-2 px-4 py-3 text-sm hover:bg-muted"
-            >
-              <span className="truncate">
-                {repo.owner}/{repo.name}
-              </span>
-              <Badge
-                variant={repo.state === "failed" ? "destructive" : "secondary"}
-              >
-                {repo.paused ? "Paused" : STATE_LABELS[repo.state]}
-              </Badge>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <span className="block truncate">
+      <span className="text-muted-foreground">{repo.owner}/</span>
+      <span className="font-medium">{repo.name}</span>
+    </span>
+  );
+}
+
+const STATES = {
+  queued: { label: "Queued", Icon: Clock },
+  processing: { label: "Indexing", Icon: Loader2 },
+  completed: { label: "Ready", Icon: Check },
+  failed: { label: "Failed", Icon: CircleAlert },
+};
+const PAUSED = { label: "Paused", Icon: Pause };
+
+function StateBadge({ repo }: { repo: Repo }) {
+  const { label, Icon } = repo.paused ? PAUSED : STATES[repo.state];
+  return (
+    <Badge variant={repo.state === "failed" ? "destructive" : "outline"}>
+      <Icon className={repo.state === "processing" ? "animate-spin" : ""} />
+      {label}
+    </Badge>
   );
 }

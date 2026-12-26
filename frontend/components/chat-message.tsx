@@ -1,10 +1,11 @@
-import { Check, Loader2, Minus } from "lucide-react";
+import { Info, RotateCw } from "lucide-react";
 import { AnswerText } from "@/components/answer-text";
+import { RouteSteps } from "@/components/route-steps";
 import { Button } from "@/components/ui/button";
-import type { Message, Step, Usage } from "@/lib/ask";
+import type { Message, Usage } from "@/lib/ask";
 import { formatTokens } from "@/lib/utils";
 
-/** One question with its live steps, then its answer or error. */
+/** One question with the agent's route, then its answer or error. */
 export function ChatMessage({
   message,
   onRetry,
@@ -12,42 +13,24 @@ export function ChatMessage({
   message: Message;
   onRetry?: () => void; // missing while another question is running
 }) {
-  const { question, status, steps, answer, error } = message;
-  // Between steps the LLM is deciding what to do next
-  const thinking = status === "running" && steps.every((step) => step.done);
+  const { question, status, answer, error } = message;
 
   return (
     <article className="flex flex-col gap-3">
-      <p className="self-end rounded-lg bg-muted px-4 py-2 whitespace-pre-wrap">
+      <p className="ml-auto max-w-[85%] rounded-xl bg-muted px-4 py-2 leading-relaxed wrap-anywhere whitespace-pre-wrap">
         {question}
       </p>
 
-      <ul
-        aria-live="polite"
-        className="flex flex-col gap-1 text-sm text-muted-foreground"
-      >
-        {steps.map((step, i) => (
-          <li key={i} className="flex items-start gap-2">
-            <StepIcon done={step.done} running={status === "running"} />
-            <span className="min-w-0 wrap-anywhere">
-              {describe(step)}
-              {step.done && ` · ${result(step)}`}
-            </span>
-          </li>
-        ))}
-        {thinking && (
-          <li className="flex items-start gap-2">
-            <StepIcon done={false} running /> Thinking…
-          </li>
-        )}
-      </ul>
+      <RouteSteps message={message} />
 
       {answer && (
         <>
           <AnswerText answer={answer} />
           {answer.stopped_by !== "answer" && (
-            <p className="text-sm text-muted-foreground">
-              The search hit its limit, so this answer may be incomplete.
+            <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
+              <Info className="mt-[3px] size-3.5 shrink-0" />
+              The search hit its limit, so this answer may be incomplete. Ask
+              about one area to search it fully.
             </p>
           )}
           {answer.usage && <TokenCount usage={answer.usage} />}
@@ -58,19 +41,20 @@ export function ChatMessage({
         <p className="text-sm text-muted-foreground">Stopped.</p>
       )}
 
-      {error && (
-        <div role="alert" className="flex items-center gap-3 text-sm">
-          <span className="text-destructive">{error.message}</span>
-          {error.retryable && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!onRetry}
-              onClick={onRetry}
-            >
-              Try again
-            </Button>
+      {/* The error itself is the route's last stop */}
+      {error?.retryable && (
+        <div className="flex flex-wrap items-center gap-3 pl-[22px]">
+          {error.hint && (
+            <p className="text-sm text-muted-foreground">{error.hint}</p>
           )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!onRetry}
+            onClick={onRetry}
+          >
+            <RotateCw className="size-3.5" /> Try again
+          </Button>
         </div>
       )}
     </article>
@@ -82,39 +66,10 @@ function TokenCount({ usage }: { usage: Usage }) {
   const { input_tokens: input, total_tokens: total } = usage;
   return (
     <p
-      className="text-sm text-muted-foreground"
+      className="text-xs text-muted-foreground"
       title={`${input.toLocaleString()} input, ${(total - input).toLocaleString()} output`}
     >
       {formatTokens(total)} tokens
     </p>
   );
-}
-
-function StepIcon({ done, running }: { done: boolean; running: boolean }) {
-  const className = "mt-0.5 size-4 shrink-0";
-  if (done) return <Check className={className} />;
-  if (running) return <Loader2 className={`${className} animate-spin`} />;
-  return <Minus className={className} />; // cut off: the question was stopped or failed
-}
-
-/** A tool call in words: "Searching “login”", "Reading main.py:10-30". */
-function describe({ name, arguments: args }: Step) {
-  if (typeof args === "string") return name; // the LLM's broken JSON
-  switch (name) {
-    case "search_code":
-      return `Searching “${args.query}”`;
-    case "grep":
-      return `Finding “${args.pattern}”`;
-    case "read_file": {
-      const lines = args.start || args.end;
-      return `Reading ${args.path}${lines ? `:${args.start ?? 1}-${args.end ?? ""}` : ""}`;
-    }
-    default:
-      return name;
-  }
-}
-
-function result({ labels, note }: Step) {
-  if (labels.length === 0) return note || "no results";
-  return labels.length === 1 ? "1 snippet" : `${labels.length} snippets`;
 }

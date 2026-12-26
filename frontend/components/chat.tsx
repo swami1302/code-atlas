@@ -8,17 +8,18 @@ import { useEffect, useRef, useState } from "react";
 import { ChatMessage } from "@/components/chat-message";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { CodeViewer } from "@/components/code-viewer";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { Composer } from "@/components/composer";
+import { ErrorText } from "@/components/error-text";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { errorMessage, getMessages, isIndexing } from "@/lib/api";
 import { applyEvent, ask, type Message } from "@/lib/ask";
 import { useCitationStore } from "@/lib/citation-store";
-import { formatTokens } from "@/lib/utils";
 import {
   QUERY_GET_CONVERSATIONS,
   QUERY_GET_MESSAGES,
 } from "@/lib/query.constant";
 import { useRepo } from "@/lib/use-repo";
+import { cn } from "@/lib/utils";
 
 // Every chat's messages live in TanStack Query's cache, one entry per chat. A saved
 // chat is loaded from the backend once; after that, questions write their events
@@ -33,7 +34,6 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
   // The open chat, from the URL (?chat=<id>). None: a new chat.
   const chatId = useSearchParams().get("chat");
   const queryClient = useQueryClient();
-  const [question, setQuestion] = useState("");
   const [chatsOpen, setChatsOpen] = useState(false); // the sidebar, on a phone
   // Closes the running question's connection: the Stop button, or leaving the chat
   const abort = useRef<AbortController | null>(null);
@@ -110,7 +110,11 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
       update((m) => ({
         ...m,
         status: "failed",
-        error: { message, retryable: true },
+        error: {
+          message,
+          retryable: true,
+          hint: "Check your connection, then try again.",
+        },
       }));
 
     const fresh: Message = { id, question: text, status: "running", steps: [] };
@@ -157,12 +161,7 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
     }
   }
 
-  function submit() {
-    const text = question.trim();
-    if (!text || running || saved.isLoading) return;
-    setQuestion("");
-    send(text);
-  }
+  const isNewChat = chatId === null && messages.length === 0;
 
   return (
     <div className="flex h-dvh">
@@ -173,129 +172,128 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
         open={chatsOpen}
         onClose={() => setChatsOpen(false)}
       />
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4 text-sm">
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="Chats"
-            className="-ml-2 md:hidden"
-            onClick={() => setChatsOpen(true)}
-          >
-            <Menu />
-          </Button>
-          <Link
-            href="/"
-            aria-label="All repositories"
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-          </Link>
-          <h1 className="truncate font-medium">
-            {owner}/{name}
-          </h1>
-          {repo && isIndexing(repo) && (
-            <span
-              role="status"
-              className="flex items-center gap-2 text-muted-foreground"
-            >
-              <Loader2 className="size-4 animate-spin" /> Indexing…
-            </span>
-          )}
-        </header>
-        {repo?.paused && (
-          <p
-            role="status"
-            className="border-b px-4 py-2 text-sm text-muted-foreground"
-          >
-            Indexing paused. Answers may miss some code until it continues.
-          </p>
+      {/* relative: when there is no room beside the chat, the code covers this box.
+          invisible: whatever is covered can't be reached with the Tab key */}
+      <div
+        className={cn(
+          "relative flex min-w-0 flex-1",
+          chatsOpen && "max-md:invisible",
         )}
-
-        <div className="flex-1 overflow-y-auto px-4">
-          <div className="mx-auto flex max-w-3xl flex-col gap-8 py-6">
-            {saved.isLoading && (
-              <Loader2 className="size-4 animate-spin text-muted-foreground" />
-            )}
-            {saved.error && (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage(saved.error)}
+      >
+        <main className="flex min-w-0 flex-1 flex-col max-xl:has-[~aside]:invisible">
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Chats"
+              className="-ml-2 md:hidden"
+              onClick={() => setChatsOpen(true)}
+            >
+              <Menu />
+            </Button>
+            <Link
+              href="/repos"
+              aria-label="Repositories"
+              title="Repositories"
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "icon" }),
+                "-ml-2 max-md:hidden",
+              )}
+            >
+              <ArrowLeft />
+            </Link>
+            <h1 className="min-w-0 truncate text-sm font-medium">
+              <span className="font-normal text-muted-foreground">
+                {owner}/
+              </span>
+              {name}
+            </h1>
+            {repo && isIndexing(repo) && (
+              <p
+                role="status"
+                className="ml-auto flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground"
+              >
+                <Loader2 className="size-3.5 animate-spin" /> Indexing…
               </p>
             )}
-            {chatId === null && messages.length === 0 && (
-              <p className="text-muted-foreground">
-                Ask anything about this repository, like “How does login work?”
-              </p>
-            )}
-            {messages.map((message) => (
-              <ChatMessage
-                key={message.id}
-                message={message}
-                // A new message below the failed one: the failed one stays saved
-                onRetry={running ? undefined : () => send(message.question)}
-              />
-            ))}
-          </div>
-          <div ref={bottom} />
-        </div>
-
-        <form
-          className="border-t px-4 py-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
-            <Textarea
-              aria-label="Question"
-              placeholder="Ask a question…"
-              maxLength={2000} // same limit as the backend
-              className="max-h-40 min-h-10"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                // Enter sends, Shift+Enter is a new line. isComposing: Enter that
-                // picks a word in e.g. a Japanese keyboard must not send.
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            {running ? (
-              <Button
-                key="stop"
-                type="button"
-                size="lg"
-                variant="outline"
-                onClick={() => abort.current?.abort()}
-              >
-                Stop
-              </Button>
-            ) : (
-              <Button
-                key="ask"
-                type="submit"
-                size="lg"
-                disabled={!question.trim() || saved.isLoading}
-              >
-                Ask
-              </Button>
-            )}
-          </div>
-          {chatTokens > 0 && (
-            <p className="mx-auto mt-2 max-w-3xl text-right text-sm text-muted-foreground">
-              This chat: {formatTokens(chatTokens)} tokens
+          </header>
+          {repo?.paused && (
+            <p
+              role="status"
+              className="border-b px-4 py-2 text-sm text-muted-foreground"
+            >
+              Indexing paused. Answers may miss some code until it continues.
             </p>
           )}
-        </form>
-      </main>
-      <CodeViewer />
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {isNewChat ? (
+              <NewChat onAsk={send} />
+            ) : (
+              <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
+                {saved.isLoading && (
+                  <p className="text-sm text-muted-foreground">Loading chat…</p>
+                )}
+                {saved.error && (
+                  <ErrorText>{errorMessage(saved.error)}</ErrorText>
+                )}
+                {messages.map((message) => (
+                  <ChatMessage
+                    key={message.id}
+                    message={message}
+                    // A new message below the failed one: the failed one stays saved
+                    onRetry={running ? undefined : () => send(message.question)}
+                  />
+                ))}
+              </div>
+            )}
+            <div ref={bottom} />
+          </div>
+
+          <Composer
+            placeholder={isNewChat ? "Ask a question…" : "Ask a follow-up…"}
+            running={running}
+            loading={saved.isLoading}
+            chatTokens={chatTokens}
+            onAsk={send}
+            onStop={() => abort.current?.abort()}
+          />
+        </main>
+        <CodeViewer />
+      </div>
+    </div>
+  );
+}
+
+const EXAMPLES = [
+  "Where is the entry point?",
+  "How does login work?",
+  "What does the README say?",
+];
+
+/** An empty chat: what to do here, and questions to start with. */
+function NewChat({ onAsk }: { onAsk: (question: string) => void }) {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center gap-4 px-6 text-center">
+      <p className="text-lg font-semibold">
+        Ask anything about this repository
+      </p>
+      <p className="-mt-2 max-w-sm text-muted-foreground">
+        Answers cite the file and lines they came from. Try one of these, or
+        write your own.
+      </p>
+      <div className="flex flex-wrap justify-center gap-2">
+        {EXAMPLES.map((question) => (
+          <Button
+            key={question}
+            size="sm"
+            variant="outline"
+            onClick={() => onAsk(question)}
+          >
+            {question}
+          </Button>
+        ))}
+      </div>
     </div>
   );
 }

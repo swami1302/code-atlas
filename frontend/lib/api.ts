@@ -127,10 +127,10 @@ export function repoPath(repo: Pick<Repo, "owner" | "name">) {
   return `/repos/${repo.owner}/${repo.name}`;
 }
 
-/** The backend's own message when it sent one ("Not a GitHub repository URL"). */
+/** The backend's own message when it sent one ("That's not a repository URL…"). */
 export function errorMessage(error: unknown) {
   if (isAxiosError(error) && error.response?.data?.message) {
     return String(error.response.data.message);
   }
-  return "Can't reach the server.";
+  return "Can't reach the server. Check your connection, then try again.";
 }

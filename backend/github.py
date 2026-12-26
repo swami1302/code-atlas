@@ -35,7 +35,7 @@ class RepoRef:
 def parse_github_url(url: str) -> tuple[str, str]:
     match = GITHUB_URL.match(url.strip())
     if not match:
-        raise RepoError(f"Not a GitHub repository URL: {url!r}")
+        raise RepoError("That's not a repository URL. Use github.com/owner/repo.")
     return match.group(1), match.group(2)
 
 

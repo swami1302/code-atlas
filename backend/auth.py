@@ -178,7 +178,7 @@ async def sign_in_callback(
         logger.exception("GitHub sign-in failed")
         return failed
 
-    response = RedirectResponse(settings.frontend_url)
+    response = RedirectResponse(f"{settings.frontend_url}/repos")
     response.delete_cookie("oauth_state", path="/auth")
     access_token = create_access_token(user_id)
     set_cookie(response, "access_token", access_token, ACCESS_LIFETIME, "/")

@@ -1,271 +1,285 @@
 # UI registry
 
-Visual patterns every new component should match. Colors are always shadcn tokens
-(`bg-muted`, `text-destructive`, …), never hex values. Light theme only for now.
-
-**A redesign is coming.** Its rules are in `DESIGN.md`, its classes under "Target design" at the end
-of this file. Until a component is rebuilt, its entry just below describes the code as it is.
-After rebuilding one, update that entry and delete its target entry.
+Visual patterns every new component should match. The rules behind them are in `DESIGN.md`.
+Colours are always tokens (`bg-muted`, `text-destructive`, …): no hex values and no `dark:`
+classes, so every component works in both themes.
 
 ## Shared
 
-| Property              | Class                                                        |
-| --------------------- | ------------------------------------------------------------ |
-| Text: primary         | `text-foreground` (inherited)                                |
-| Text: secondary       | `text-muted-foreground`                                      |
-| Text: error           | `text-sm text-destructive` with `role="alert"`               |
-| Text: status, caption | `text-sm text-muted-foreground`                              |
-| Border                | `border`, `border-b`, `border-t`, `border-l` (default color) |
-| Radius                | `rounded-lg` for boxes, `rounded` for inline chips and code  |
-| Page padding          | `px-4`                                                       |
-| Shadow                | none                                                         |
-| Loading               | `Loader2` from lucide, `size-4 animate-spin`                 |
+| Property              | Class                                                                          |
+| --------------------- | ------------------------------------------------------------------------------ |
+| Background            | `bg-background` for pages, `bg-card` for anything lying on them                |
+| Text: primary         | `text-foreground` (inherited)                                                  |
+| Text: secondary       | `text-muted-foreground`                                                        |
+| Text: status, caption | `text-sm text-muted-foreground`                                                |
+| Border                | `border`, `border-b`, … (default colour); `border-input` for controls          |
+| Radius                | `rounded-sm` marks, `rounded-lg` controls, `rounded-xl` containers             |
+| Hover                 | `hover:bg-muted`; an icon or quiet link `hover:text-foreground`                |
+| Focus                 | nothing to add: `:focus-visible` in `globals.css` covers every link and button |
+| Shadow                | none                                                                           |
+| Loading               | `Loader2` with `animate-spin`                                                  |
 
-### Page header bar
+**Pattern notes:** a field inside a box (input, textarea) turns the global focus outline off
+with `outline-none` and shows focus on its border instead: `border-ring ring-2 ring-ring/30`.
 
-File: components/chat.tsx, components/code-viewer.tsx, components/chat-sidebar.tsx
-Last updated: 2026-12-26
+### Error text
 
-| Property     | Class                                              |
-| ------------ | -------------------------------------------------- |
-| Border       | `border-b`                                         |
-| Title        | `text-sm font-medium` (`font-mono` for paths)      |
-| Spacing      | `h-12 px-4`                                        |
-| Icons, links | `text-muted-foreground hover:text-foreground`      |
-| Note below   | `border-b px-4 py-2 text-sm text-muted-foreground` |
+File: components/error-text.tsx
+Last updated: 2026-12-27
 
-**Pattern notes:** `h-12` on every bar (chat, code viewer, chat sidebar), so they line up
-side by side. Icon-only buttons in a bar: `Button size="icon" variant="ghost"` with an
-`aria-label`. A sentence about the whole page ("Indexing paused…") is a note below the bar
-with `role="status"`, not text in the bar: there it would squeeze the title on a phone.
+| Property | Class                                         |
+| -------- | --------------------------------------------- |
+| Text     | `text-sm text-destructive`, `role="alert"`    |
+| Icon     | `CircleAlert`, `mt-[3px] size-3.5`, `gap-1.5` |
 
-### Account (sign-in button, signed-in user)
+**Pattern notes:** use `<ErrorText>` for every error in a page, so colour is never the only
+sign. A neutral note about an answer looks the same with `Info` and `text-muted-foreground`.
 
-File: components/account.tsx
-Last updated: 2026-12-24
+### Button
 
-| Property       | Class                                                  |
-| -------------- | ------------------------------------------------------ |
-| Sign-in button | link with `cn(buttonVariants({ variant: "outline" }))` |
-| Avatar         | `rounded-full`, 24px                                   |
-| Username       | `text-sm`                                              |
-| Sign out       | `Button variant="ghost"`                               |
-| Spacing        | `gap-2`                                                |
-| Error          | below the button, `text-sm text-destructive`           |
+File: components/ui/button.tsx
+Last updated: 2026-12-27
 
-**Pattern notes:** a link that looks like a button always wraps `buttonVariants` in `cn()`.
-Without it, the base `border-transparent` wins and the outline is invisible.
+| Property  | Class                                                    |
+| --------- | -------------------------------------------------------- |
+| Base      | `rounded-lg text-sm font-medium gap-2`, icon `size-4`    |
+| `default` | `bg-primary text-primary-foreground hover:bg-primary/90` |
+| `outline` | `border border-input hover:bg-muted`                     |
+| `ghost`   | `hover:bg-muted`                                         |
+| Sizes     | default `h-9 px-3.5`, `sm` `h-8 px-3`, `lg` `h-11 px-5`  |
+| `icon`    | `size-8 text-muted-foreground hover:text-foreground`     |
+| Disabled  | `opacity-40`                                             |
 
-### List with links
+**Pattern notes:** one `default` button per view. Icon-only buttons need an `aria-label`. A link
+that looks like a button uses `cn(buttonVariants({ … }))`.
 
-File: components/home.tsx (RepoList)
-Last updated: 2026-12-26
+### Badge
 
-| Property    | Class                                                           |
-| ----------- | --------------------------------------------------------------- |
-| Border      | `divide-y border`                                               |
-| Radius      | `rounded-lg`                                                    |
-| Heading     | `text-sm font-medium`                                           |
-| Row         | `px-4 py-3 text-sm`                                             |
-| Hover       | `hover:bg-muted`                                                |
-| State badge | `Badge` `secondary`, also for Paused; `destructive` when failed |
+File: components/ui/badge.tsx
+Last updated: 2026-12-27
 
-### Chat message
+| Property      | Class                                                              |
+| ------------- | ------------------------------------------------------------------ |
+| Base          | `rounded-lg border px-2 py-0.5 text-xs font-medium`, icon `size-3` |
+| `outline`     | `border-input text-foreground`                                     |
+| `destructive` | `border-transparent bg-destructive text-primary-foreground`        |
 
-File: components/chat-message.tsx, components/chat.tsx (chat total)
-Last updated: 2026-12-17
+**Pattern notes:** repository states only, always an icon and a word. All states are `outline`,
+only Failed is `destructive`.
 
-| Property        | Class                                                            |
-| --------------- | ---------------------------------------------------------------- |
-| Question bubble | `rounded-lg bg-muted px-4 py-2`, right side                      |
-| Answer          | no bubble, `leading-relaxed`                                     |
-| Steps           | `text-sm text-muted-foreground`, `gap-1`                         |
-| Step icons      | `Loader2` running, `Check` done, `Minus` cut off                 |
-| Answer notes    | `text-sm text-muted-foreground` (limit hit, token count)         |
-| Chat total      | under the input: `mt-2 text-right text-sm text-muted-foreground` |
-| Spacing         | `gap-3` in a message, `gap-8` between messages                   |
+### Input
 
-**Pattern notes:** everything said about an answer (the limit warning, "3.1K tokens")
-is a caption line below it, never a badge. Token counts use `formatTokens`
-(lib/utils.ts) for the short form, with the exact numbers in a `title` on hover.
+File: components/ui/input.tsx
+Last updated: 2026-12-27
 
-### Citation chip
+| Property | Class                                                                       |
+| -------- | --------------------------------------------------------------------------- |
+| Box      | `h-9 rounded-lg border border-input bg-card px-3`                           |
+| Text     | `text-base md:text-sm`, `placeholder:text-muted-foreground`                 |
+| Focus    | `focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30` |
+| Error    | `aria-invalid:border-destructive`, with an `ErrorText` below it             |
 
-File: components/answer-text.tsx
-Last updated: 2026-12-08
+**Pattern notes:** every text field is `text-base` on a phone, because Safari zooms into
+smaller ones.
+
+## Bars and menus
+
+### Top bar (landing, repositories)
+
+File: components/top-bar.tsx
+Last updated: 2026-12-27
 
 | Property | Class                                                          |
 | -------- | -------------------------------------------------------------- |
-| Base     | `rounded bg-muted mx-0.5 px-1.5 py-0.5 font-mono text-xs`      |
-| Hover    | `hover:bg-primary hover:text-primary-foreground`               |
-| Selected | `aria-pressed:bg-primary aria-pressed:text-primary-foreground` |
-| Made up  | `bg-destructive/10 text-destructive line-through`              |
+| Bar      | `border-b bg-background`, inside `h-14 max-w-6xl px-4 sm:px-6` |
+| Name     | `text-[17px] font-semibold tracking-tight font-stretch-[90%]`  |
+| Spacing  | `gap-2`                                                        |
+
+### App bar (chat, chat list, code viewer)
+
+File: components/chat.tsx, components/chat-sidebar.tsx, components/code-viewer.tsx
+Last updated: 2026-12-27
+
+| Property   | Class                                                                |
+| ---------- | -------------------------------------------------------------------- |
+| Bar        | `h-12 border-b px-4 gap-2` (`px-2` in the chat list)                 |
+| Title      | `text-sm font-medium`; the owner `font-normal text-muted-foreground` |
+| Buttons    | `Button size="icon" variant="ghost"`                                 |
+| Status     | `text-sm text-muted-foreground`, `role="status"`                     |
+| Note below | `border-b px-4 py-2 text-sm text-muted-foreground`, `role="status"`  |
+
+**Pattern notes:** `h-12` on all three, so their lines meet. A sentence about the whole page
+("Indexing paused…") is a note below the bar: in the bar it would squeeze the title on a phone.
+
+### Theme switch
+
+File: components/theme-toggle.tsx
+Last updated: 2026-12-27
+
+| Property | Class                                                      |
+| -------- | ---------------------------------------------------------- |
+| Box      | `rounded-lg border border-input p-0.5 gap-0.5`             |
+| Option   | `size-7 rounded-md text-muted-foreground`, icon `size-3.5` |
+| Selected | `aria-checked:bg-muted aria-checked:text-foreground`       |
+
+### User menu
+
+File: components/account.tsx
+Last updated: 2026-12-27
+
+| Property | Class                                                                                    |
+| -------- | ---------------------------------------------------------------------------------------- |
+| Trigger  | `rounded-lg py-1 pr-1 pl-2 text-sm hover:bg-muted`                                       |
+| Avatar   | `rounded-full border bg-muted`, `size-7` (`size-8` in the menu)                          |
+| Menu     | `rounded-xl border bg-popover p-1 text-sm`                                               |
+| Item     | `rounded-lg px-2.5 py-1.5 gap-2 data-highlighted:bg-muted`, icon `text-muted-foreground` |
+| Divider  | `my-1 h-px bg-border`                                                                    |
+
+**Pattern notes:** Base UI's Menu, which brings the arrow keys, Escape and focus. Items are
+marked with `data-highlighted`, for the mouse and the keyboard alike, not with `hover:`.
+
+## Lists
+
+### Repository list
+
+File: components/home.tsx
+Last updated: 2026-12-27
+
+| Property    | Class                                                                         |
+| ----------- | ----------------------------------------------------------------------------- |
+| List        | `divide-y rounded-xl border bg-card text-sm`                                  |
+| Row         | `px-4 py-3 gap-3 hover:bg-muted`                                              |
+| Name        | `font-medium`, the owner `text-muted-foreground`                              |
+| Second line | `text-muted-foreground`, or `text-destructive` for a failed one               |
+| Empty state | `rounded-xl border border-dashed border-input px-6 py-10 text-center text-sm` |
+
+### Chat list
+
+File: components/chat-sidebar.tsx
+Last updated: 2026-12-27
+
+| Property     | Class                                                          |
+| ------------ | -------------------------------------------------------------- |
+| Container    | `p-2 text-sm`, items `gap-1`                                   |
+| Item         | `truncate rounded-lg px-3 py-2 hover:bg-muted`                 |
+| Current item | `aria-[current=page]:bg-muted aria-[current=page]:font-medium` |
+| Status       | `px-3 py-2 text-muted-foreground`                              |
+
+**Pattern notes:** the current item is marked with `aria-current`, so a screen reader knows it
+too. Navigation has no lines between its items, unlike a list of things (`divide-y`).
+
+### Panel that covers the page
+
+File: components/chat-sidebar.tsx, components/code-viewer.tsx, lib/use-overlay.ts
+Last updated: 2026-12-27
+
+| Property  | Class                                                                |
+| --------- | -------------------------------------------------------------------- |
+| Chat list | `bg-background`, `fixed inset-0` on a phone, `md:static md:border-r` |
+| Code      | `bg-card`, `absolute inset-0`, `xl:static xl:border-l`               |
+| Covered   | `invisible` below the same width, so the Tab key can't reach it      |
+
+**Pattern notes:** give such a panel the ref from `useOverlay`: focus goes in, Escape closes it,
+focus comes back. Its first `<button>` must be Close.
+
+## Chat
+
+### Coordinate (a citation)
+
+File: components/coordinate.tsx
+Last updated: 2026-12-27
+
+| Property   | Class                                                                                   |
+| ---------- | --------------------------------------------------------------------------------------- |
+| Tag        | `mx-0.5 rounded-sm border bg-card align-[-3px] font-mono text-xs leading-4 font-medium` |
+| Cells      | `px-1.5 py-px`; the lines cell adds `border-l text-muted-foreground`                    |
+| Hover      | `hover:border-input hover:bg-muted`                                                     |
+| Open       | `data-[open=true]:border-route …:bg-route …:text-primary-foreground`                    |
+| Made up    | `border-dashed border-destructive text-destructive`, cells `line-through`               |
+| As a title | `font-mono text-[13px] leading-5 font-medium`, folder muted, lines `ml-2 border-l pl-2` |
+
+**Pattern notes:** every place in the code is drawn with this file, never by hand.
+`CoordinateButton` in answers, `Coordinate` where it can't be clicked.
+
+### Route steps
+
+File: components/route-steps.tsx
+Last updated: 2026-12-27
+
+| Property      | Class                                                                                  |
+| ------------- | -------------------------------------------------------------------------------------- |
+| Row           | `gap-3 pb-3 text-sm text-muted-foreground`                                             |
+| Line          | `w-px bg-route`; before a stop, limit or error `border-dashed border-muted-foreground` |
+| Done          | `size-2.5 rounded-full bg-route`                                                       |
+| Working       | `rounded-full border-2 border-route`, pulsing, text `text-foreground`                  |
+| Answer        | `rotate-45 rounded-[1px] bg-route`                                                     |
+| Stopped       | `rounded-full border-[1.5px] border-muted-foreground`                                  |
+| Limit reached | `rounded-[1px] border-[1.5px] border-muted-foreground`                                 |
+| Error         | `rounded-full border-2 border-destructive`, text `text-destructive`                    |
+
+**Pattern notes:** open while the agent works, folded into `SmallRoute` and "4 steps" once the
+answer is there. Each state has its own shape, not only its own colour.
+
+### Message
+
+File: components/chat-message.tsx, components/answer-text.tsx
+Last updated: 2026-12-27
+
+| Property    | Class                                                          |
+| ----------- | -------------------------------------------------------------- |
+| Question    | `ml-auto rounded-xl bg-muted px-4 py-2 leading-relaxed`        |
+| Answer      | no box, `leading-relaxed`, `gap-3`                             |
+| Inline code | `rounded-sm bg-muted px-1 font-mono text-[0.85em]`             |
+| Code block  | `rounded-xl bg-muted p-3 font-mono text-[13px] leading-[22px]` |
+| Note        | `text-sm text-muted-foreground` with `Info`                    |
+| Token count | `text-xs text-muted-foreground`                                |
+| Spacing     | `gap-3` in a message, `gap-8` between messages                 |
+
+**Pattern notes:** everything said about an answer is a line below it, never a badge. Token
+counts use `formatTokens` (lib/utils.ts), with the exact numbers in a `title`.
+
+### Message box
+
+File: components/composer.tsx
+Last updated: 2026-12-27
+
+| Property | Class                                                                    |
+| -------- | ------------------------------------------------------------------------ |
+| Box      | `rounded-xl border border-input bg-card`                                 |
+| Focus    | `focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30` |
+| Text     | `bg-transparent px-3.5 pt-3 text-base md:text-sm`                        |
+| Hint     | `text-xs text-muted-foreground`                                          |
+
+**Pattern notes:** one box with the button inside. Ask (`default`) turns into Stop (`outline`) in
+the same place.
 
 ### Code
 
-File: components/code-viewer.tsx, components/answer-text.tsx
-Last updated: 2026-12-08
+File: components/code-lines.tsx, lib/highlight.ts
+Last updated: 2026-12-27
 
-| Property     | Class                                    |
-| ------------ | ---------------------------------------- |
-| Text         | `font-mono text-sm`                      |
-| Inline       | `rounded bg-muted px-1`                  |
-| Block        | `rounded-lg bg-muted p-3`                |
-| Line numbers | `text-muted-foreground pr-4 select-none` |
+| Property    | Class                                                                             |
+| ----------- | --------------------------------------------------------------------------------- |
+| Lines       | `min-w-max font-mono text-[13px] leading-[22px]`, so the tint covers long lines   |
+| Line number | `border-l-2 border-transparent pr-4 text-right text-muted-foreground select-none` |
+| Cited line  | `bg-route/8`, its number `border-route text-foreground`                           |
+| Keyword     | `font-weight: 600`                                                                |
+| String      | `var(--literal)`, numbers too                                                     |
+| Comment     | `var(--muted-foreground)` italic; punctuation the same, upright                   |
 
-### Side panel
+## Landing page
 
-File: components/chat-sidebar.tsx, components/code-viewer.tsx
-Last updated: 2026-12-12
+File: app/page.tsx, components/hero-demo.tsx, components/contour-map.tsx
+Last updated: 2026-12-27
 
-| Property   | Class                                                         |
-| ---------- | ------------------------------------------------------------- |
-| Background | `bg-background`                                               |
-| Border     | `md:border-r` (left panel), `md:border-l` (right panel)       |
-| Phone      | covers the page: `fixed inset-0`, `z-20` sidebar, `z-10` code |
-| Header     | Page header bar (`h-12 border-b px-4`)                        |
-| Shadow     | none                                                          |
-
-**Pattern notes:** beside the chat from `md` up; on a phone it covers the chat and
-has a ghost icon `X` button (`md:hidden`) to close it.
-
-### Nav list (chat sidebar)
-
-File: components/chat-sidebar.tsx
-Last updated: 2026-12-12
-
-| Property       | Class                                                       |
-| -------------- | ----------------------------------------------------------- |
-| Container      | `p-2 text-sm`, items `gap-1`                                |
-| Item           | `block truncate rounded-lg px-3 py-2`                       |
-| Hover          | `hover:bg-muted`                                            |
-| Current item   | `aria-current="page"` → `bg-muted font-medium`              |
-| Empty, status  | `p-2 text-muted-foreground`; error `p-2 text-destructive`   |
-| Primary action | `Link` styled with `buttonVariants({ variant: "outline" })` |
-
-**Pattern notes:** the current item is marked with `aria-current`, not a class toggle,
-so screen readers also know which chat is open. Unlike the boxed "List with links" on
-the home page (`divide-y border`), a nav list has no borders.
-
-## Target design
-
-From the design canvas in `assets/`, 2026-12-24. Not built yet.
-
-### Target: shared
-
-| Property    | Class                                                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Focus       | `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background` |
-| Radius      | `rounded-sm` marks, `rounded-lg` controls, `rounded-xl` containers                                                                         |
-| Hover       | `hover:bg-muted`; primary button `hover:bg-primary/90`                                                                                     |
-| Shadow      | none                                                                                                                                       |
-| Text: error | `text-sm text-destructive`, `CircleAlert` `size-3.5`, `role="alert"`                                                                       |
-| Text: note  | `text-sm text-muted-foreground`, `Info` `size-3.5`                                                                                         |
-
-### Target: buttons
-
-| Size    | Class                                                | For                        |
-| ------- | ---------------------------------------------------- | -------------------------- |
-| Default | `h-9 px-3.5 text-sm`                                 | Add                        |
-| Small   | `h-8 px-3 text-sm`                                   | Ask, Stop, Retry, New chat |
-| Large   | `h-11 px-5 text-[0.9375rem]`                         | Landing page               |
-| Icon    | `size-8 text-muted-foreground hover:text-foreground` | Bars                       |
-
-**Pattern notes:** our `ui/button.tsx` is one step smaller at each size (`h-8`, `h-7`, `h-9`), and its
-outline uses `border-border`; the design uses `border-input`. Change them there, once.
-
-### Target: top bar (landing, home) and app bars
-
-| Property     | Class                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------- |
-| Top bar      | `border-b bg-background`; inside `mx-auto h-14 max-w-6xl px-6`                                                |
-| App bar      | `h-12 border-b px-4 gap-2`                                                                                    |
-| Repo name    | `text-sm font-medium`, the owner in `font-normal text-muted-foreground`                                       |
-| Theme switch | `rounded-lg border border-input p-0.5 gap-0.5`, a `role="radiogroup"`                                         |
-| Theme option | `size-7 rounded-md text-muted-foreground aria-checked:bg-muted aria-checked:text-foreground`, icon `size-3.5` |
-
-### Target: user menu
-
-| Property | Class                                                                                |
-| -------- | ------------------------------------------------------------------------------------ |
-| Trigger  | `rounded-lg py-1 pr-1 pl-2 text-sm hover:bg-muted`                                   |
-| Avatar   | `size-7 rounded-full border` (`size-8` in the open menu)                             |
-| Menu     | `w-60 rounded-xl border bg-popover p-1 text-sm`                                      |
-| Item     | `rounded-lg px-2.5 py-1.5 gap-2 hover:bg-muted`, icon `size-4 text-muted-foreground` |
-| Divider  | `my-1 h-px bg-border`                                                                |
-
-### Target: repository list and form
-
-| Property     | Class                                                                                                                   |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| Input        | `h-9 rounded-lg border-input bg-card px-3 text-sm`; focus `border-ring ring-2 ring-ring/30`; error `border-destructive` |
-| List         | `divide-y rounded-xl border bg-card`                                                                                    |
-| Row          | `px-4 py-3 text-sm gap-3 hover:bg-muted`; owner muted, name `font-medium`                                               |
-| Failed row   | not a link; reason in `text-destructive`, ghost Retry button                                                            |
-| Badge        | `rounded-lg border-input px-2 py-0.5 text-xs font-medium`, icon `size-3` (`Clock`, `Loader2`, `Check`)                  |
-| Failed badge | `bg-destructive text-primary-foreground`, `CircleAlert`                                                                 |
-| Empty state  | `rounded-xl border border-dashed border-input px-6 py-10 text-center text-sm`                                           |
-
-### Target: coordinate (citation)
-
-| Property   | Class                                                                                                                               |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Tag        | `mx-0.5 inline-flex items-stretch rounded-sm border bg-card align-[-3px] font-mono text-xs leading-4 font-medium whitespace-nowrap` |
-| Cells      | `px-1.5 py-px`; the lines cell adds `border-l text-muted-foreground`                                                                |
-| Hover      | `hover:border-input hover:bg-muted`                                                                                                 |
-| Open       | `aria-pressed:border-route aria-pressed:bg-route aria-pressed:text-primary-foreground`                                              |
-| Made up    | a `span`: `border-dashed border-destructive text-destructive`, cells `line-through`, with an `sr-only` explanation                  |
-| In a step  | the same tag, not clickable                                                                                                         |
-| As a title | `font-mono text-[13px] leading-5 font-medium`, folder muted, lines `ml-2 border-l pl-2`                                             |
-
-### Target: route steps
-
-| Property      | Class                                                                                                |
-| ------------- | ---------------------------------------------------------------------------------------------------- |
-| Row           | `relative flex gap-3 pb-3 text-sm text-muted-foreground`                                             |
-| Line          | `absolute top-[17px] -bottom-[3px] left-[4.5px] w-px bg-route`                                       |
-| Broken line   | `border-l border-dashed border-muted-foreground`, before a stop, limit or error                      |
-| Marker        | `mt-[5px] size-2.5 shrink-0`                                                                         |
-| Done          | `rounded-full bg-route`                                                                              |
-| Working       | `rounded-full border-2 border-route bg-background motion-safe:animate-pulse`, text `text-foreground` |
-| Answer        | `rotate-45 rounded-[1px] bg-route`                                                                   |
-| Stopped       | `rounded-full border-[1.5px] border-muted-foreground bg-background`                                  |
-| Limit reached | `rounded-[1px] border-[1.5px] border-muted-foreground`                                               |
-| Error         | `rounded-full border-2 border-destructive bg-background`, text `text-destructive`                    |
-| Folded        | a `details` with small dots (`size-1.5`, joined by `h-px w-2.5 bg-route`) and "4 steps"              |
-
-**Pattern notes:** open while the agent works, folded once the answer is there.
-
-### Target: message and message box
-
-| Property    | Class                                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Question    | `ml-auto max-w-[85%] rounded-xl bg-muted px-4 py-2 leading-relaxed whitespace-pre-wrap`                                  |
-| Answer      | `leading-relaxed`                                                                                                        |
-| Inline code | `rounded-sm bg-muted px-1 font-mono text-[0.85em]`                                                                       |
-| Code block  | `rounded-xl bg-muted p-3 font-mono text-[13px] leading-[22px]`                                                           |
-| Message box | `rounded-xl border border-input bg-card`; focus `focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30` |
-| Text area   | `border-0 bg-transparent px-3.5 pt-3 text-sm shadow-none focus-visible:ring-0`                                           |
-| Hint        | `text-xs text-muted-foreground`, left of the button                                                                      |
-
-**Pattern notes:** one box with the button inside. Ask turns into Stop (outline, square icon) in the
-same place.
-
-### Target: code viewer
-
-| Property    | Class                                                                                  |
-| ----------- | -------------------------------------------------------------------------------------- |
-| Panel       | `bg-card xl:border-l`                                                                  |
-| Lines       | `min-w-max font-mono text-[13px] leading-[22px]`, so the tint covers long lines too    |
-| Line number | `w-12 border-l-2 border-transparent pr-4 text-right text-muted-foreground select-none` |
-| Cited line  | `bg-route/8`, its number `border-route text-foreground`                                |
-
-### Target: landing page
-
-| Property     | Class                                                                           |
-| ------------ | ------------------------------------------------------------------------------- |
-| Demo boxes   | `rounded-xl border bg-card`                                                     |
-| Contour map  | lines `var(--border)` 0.8px, every fourth `var(--contour)` 1.1px, `aria-hidden` |
-| Route        | `var(--route)` 1.75px, round caps, `size-3` dots                                |
-| How it works | `bg-foreground` line and `size-3` dots, the last a diamond; not magenta         |
-| Legend       | `divide-y rounded-xl border bg-card`, rows `px-5 py-4`                          |
+| Property     | Class                                                                            |
+| ------------ | -------------------------------------------------------------------------------- |
+| Section      | `max-w-6xl px-6 py-16 lg:py-24`, `border-t` between them                         |
+| Headline     | `text-[2.5rem] sm:text-[3.5rem] font-semibold tracking-tight font-stretch-[85%]` |
+| Heading      | `text-[1.75rem] leading-8 font-semibold tracking-tight font-stretch-[90%]`       |
+| Lead         | `text-lg text-muted-foreground`                                                  |
+| Demo boxes   | `rounded-xl border bg-card`                                                      |
+| Contour map  | `var(--border)`, every fourth line `var(--contour)`                              |
+| Route        | `var(--route)`, 1.75px, `size-3` dots                                            |
+| How it works | `bg-foreground` line and dots, the last a diamond; not magenta                   |
+| Legend       | `divide-y rounded-xl border bg-card`, rows `px-5 py-4`                           |

@@ -83,7 +83,7 @@ async def find_snapshot(repo: str) -> tuple[UUID, str]:
             )
             names = ", ".join(f"{o}/{n}" for o, n in indexed) or "none yet"
             raise ToolError(
-                f"{owner}/{name} is not indexed. Add it at {settings.frontend_url} "
+                f"{owner}/{name} is not indexed. Add it at {settings.frontend_url}/repos "
                 f"(paste https://github.com/{owner}/{name}), wait until it is ready, "
                 f"then try again. Indexed repos: {names}."
             )
@@ -100,8 +100,8 @@ async def find_snapshot(repo: str) -> tuple[UUID, str]:
             full = f"{found.owner}/{found.name}"
             if state == "failed":
                 raise ToolError(
-                    f"Indexing {full} failed. Add it again at {settings.frontend_url} "
-                    "to retry."
+                    f"Indexing {full} failed. Add it again at "
+                    f"{settings.frontend_url}/repos to retry."
                 )
             raise ToolError(f"{full} is still being indexed; try again in a minute.")
     return found.current_snapshot_id, f"{found.owner}/{found.name} @ {sha[:7]}"

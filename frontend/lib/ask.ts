@@ -21,7 +21,11 @@ export type Answer = {
   usage?: Usage | null; // null for answers saved before it was recorded
 };
 
-export type AskError = { message: string; retryable: boolean };
+export type AskError = {
+  message: string;
+  retryable: boolean;
+  hint?: string; // what to do about it; only on errors made here, in the browser
+};
 
 // The events the backend sends (ask, to_sse and error_event in backend/main.py)
 type AskEvent =
