@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from redis.asyncio import Redis
-from sqlalchemy import Select, delete, exists, select, text, update
+from sqlalchemy import Select, delete, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -49,6 +49,7 @@ from schemas import (
     MessageResponse,
     RepoResponse,
     StepResponse,
+    UsageResponse,
 )
 
 setup_logging("api")
@@ -229,7 +230,7 @@ async def find_repo(
 
 
 def repo_response(
-    repo: Repository, snapshot: RepoSnapshot, job: IndexJob
+    repo: Repository, snapshot: RepoSnapshot, job: IndexJob, chats: int | None = None
 ) -> RepoResponse:
     return RepoResponse(
         repository_id=repo.id,
@@ -242,6 +243,11 @@ def repo_response(
         state=job.state,
         # Only worker.py's pause() leaves a reason on a queued job
         paused=job.state == "queued" and job.error is not None,
+        # The same condition as in indexed_snapshot, which refuses the question
+        searchable=repo.current_snapshot_id is not None,
+        # Nothing changes a job after it is completed, so its last change is the finish
+        indexed_at=job.updated_at if job.state == "completed" else None,
+        chats=chats,
     )
 
 
@@ -251,8 +257,31 @@ async def list_repos(
     session: Session, user_id: CurrentUserId
 ) -> ApiResponse[list[RepoResponse]]:
     rows = await session.execute(my_repos(user_id))
+    # One query for all repos. A repo without chats isn't in the result. Erased chats
+    # have no repo any more, so they are not counted.
+    counts = await session.execute(
+        select(Conversation.repository_id, func.count())
+        .where(Conversation.user_id == user_id, Conversation.repository_id.is_not(None))
+        .group_by(Conversation.repository_id)
+    )
+    chats = dict(counts.tuples().all())
     return ApiResponse(
-        message="Repositories", data=[repo_response(*row) for row in rows]
+        message="Repositories",
+        data=[repo_response(*row, chats=chats.get(row[0].id, 0)) for row in rows],
+    )
+
+
+# How much of their daily limits the user has used, shown beside the list
+@app.get("/usage")
+async def usage(session: Session, user_id: CurrentUserId) -> ApiResponse[UsageResponse]:
+    return ApiResponse(
+        message="Usage in the last 24 hours",
+        data=UsageResponse(
+            questions=await limits.count_questions(session, user_id),
+            questions_limit=settings.questions_per_day,
+            repos=await limits.count_repos(session, user_id),
+            repos_limit=settings.repos_per_day,
+        ),
     )
 
 
@@ -318,7 +347,9 @@ async def delete_repo(
             UserRepo.user_id == user_id, UserRepo.repository_id == repo.id
         )
     )
-    await conversations.erase_chats(session, user_id, repo.id)
+    await conversations.erase_chats(
+        session, user_id, Conversation.repository_id == repo.id
+    )
     snapshots = []
     if not shared:
         result = await session.scalars(
@@ -421,8 +452,8 @@ async def list_messages(
     )
     messages = messages.all()
     # A chat is saved together with its first message, so no messages: no such chat, or
-    # someone else's, or erased with its repo. The same 404 for all, so it doesn't
-    # reveal that the chat exists.
+    # someone else's, or a deleted one. The same 404 for all, so it doesn't reveal that
+    # the chat exists.
     if not messages:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
 
@@ -462,6 +493,18 @@ async def list_messages(
         for m in messages
     ]
     return ApiResponse(message="Messages", data=data)
+
+
+@app.delete("/conversations/{conversation_id}")
+async def delete_conversation(
+    conversation_id: UUID, session: Session, user_id: CurrentUserId
+) -> ApiResponse[None]:
+    if not await conversations.erase_chats(
+        session, user_id, Conversation.id == conversation_id
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
+    await session.commit()
+    return ApiResponse(message="Conversation deleted")
 
 
 async def indexed_snapshot(owner: str, name: str, user_id: CurrentUserId) -> UUID:

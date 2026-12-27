@@ -59,6 +59,10 @@ export type Repo = {
   state: "queued" | "processing" | "completed" | "failed" | "cancelled";
   // Waiting for tomorrow's embedding quota. Its chat is open: see worker.py's pause()
   paused: boolean;
+  // Its chat is open. Also while a newer commit is being indexed.
+  searchable: boolean;
+  indexed_at: string | null; // only when completed
+  chats: number | null; // only counted in the list
 };
 
 // Every backend response is wrapped: { success, message, data }
@@ -84,6 +88,20 @@ export async function getMe() {
 
 export async function signOut() {
   await api.post("/auth/sign-out");
+}
+
+// Same shape as UsageResponse in backend/schemas.py
+export type Usage = {
+  questions: number;
+  questions_limit: number;
+  repos: number;
+  repos_limit: number;
+};
+
+/** What the user did in the last 24 hours, and how much is allowed. */
+export async function getUsage() {
+  const response = await api.get<ApiResponse<Usage>>("/usage");
+  return response.data.data;
 }
 
 export async function listRepos() {
@@ -147,6 +165,11 @@ export async function getMessages(conversationId: string) {
     `/conversations/${conversationId}/messages`,
   );
   return response.data.data;
+}
+
+/** Erase a chat for good. Its questions still count towards the daily limit. */
+export async function deleteConversation(conversationId: string) {
+  await api.delete(`/conversations/${conversationId}`);
 }
 
 /** Worth waiting for. Not when paused: that takes until tomorrow. */

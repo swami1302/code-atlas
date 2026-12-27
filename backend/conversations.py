@@ -1,7 +1,7 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import limits
@@ -37,7 +37,7 @@ async def save_question(
             # Sends the INSERT now: the message needs the id Postgres gives it
             await session.flush()
         else:
-            # Locked, so its repo can't be deleted before the question is saved
+            # Locked, so it can't be deleted before the question is saved
             conversation = await session.get(
                 Conversation, conversation_id, with_for_update=True
             )
@@ -58,18 +58,20 @@ async def save_question(
 
 
 async def erase_chats(
-    session: AsyncSession, user_id: UUID, repository_id: UUID
-) -> None:
-    """Erase the user's chats about a repo that they delete, in the caller's
-    transaction. The text and the steps go. The empty rows stay, without the repo:
-    limits.py counts them, so deleting a repo doesn't give its questions back. And they
-    can't come back when the user adds the repo again."""
+    session: AsyncSession, user_id: UUID, which: ColumnElement[bool]
+) -> bool:
+    """Erase the user's chats that match `which` (one chat, or all about a repo), in the
+    caller's transaction. False if there are none. The text and the steps go. The empty
+    rows stay, without the repo: limits.py counts them, so deleting doesn't give
+    questions back. And they can't come back when the user adds the repo again."""
     # Locked until the commit: an answer that is still running is saved before this, and
     # erased here, or after it, when save_result sees that the chat has no repo any more
     result = await session.scalars(
         select(Conversation.id)
         .where(
-            Conversation.user_id == user_id, Conversation.repository_id == repository_id
+            Conversation.user_id == user_id,
+            Conversation.repository_id.is_not(None),  # not erased already
+            which,
         )
         .with_for_update()
     )
@@ -86,6 +88,7 @@ async def erase_chats(
     ):
         # False: no loaded objects to keep in step with the database
         await session.execute(statement.execution_options(synchronize_session=False))
+    return bool(mine)
 
 
 async def load_history(conversation_id: UUID) -> list[tuple[str, str]]:
@@ -155,8 +158,8 @@ async def save_result(
 
     try:
         async with SessionLocal() as session:
-            # Nothing to save when the user deleted the repo meanwhile: its chats are
-            # erased. The lock makes erase_chats wait until this is saved.
+            # Nothing to save when the user deleted the chat or its repo meanwhile. The
+            # lock makes erase_chats wait until this is saved.
             chat = await session.scalar(
                 select(Conversation.id)
                 .join(Message, Message.conversation_id == Conversation.id)

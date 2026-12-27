@@ -256,9 +256,9 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=UUIDV7)
-    # NULL once the user deleted the repo from their list. The chat's text is erased
-    # then, but its rows stay, because its questions count towards the user's daily
-    # limit: deleting a repo must not give them back.
+    # NULL once the user deleted the chat, or the repo from their list. The chat's text
+    # is erased then, but its rows stay, because its questions count towards the user's
+    # daily limit: deleting must not give them back.
     repository_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("repositories.id", ondelete="CASCADE"), index=True
     )

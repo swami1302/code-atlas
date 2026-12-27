@@ -45,3 +45,16 @@ This is a resume project. The user must understand every piece well enough to ex
 - Product direction: agentic RAG + MCP. Three tools (`search_code`, `read_file`, `grep`), all reading Postgres chunks; one hand-written agent loop (no framework) where single-shot RAG and the grep-only agent are the same loop with fewer tools; an MCP server (official `mcp` SDK, in FastAPI, public repos only) exposes the same tools. The agent calls tools in-process, not through MCP.
 - Embeddings: Google `gemini-embedding-2` at 1536 dims (model key `"gemini-embedding-2:1536"`) via `google-genai`; `GEMINI_API_KEY` in `backend/.env`. Free tier, so public repos only. A local model (jina-embeddings-v2-base-code) comes in a later phase for the evaluation comparison.
 - Schema fixes agreed: `snapshot_id` on `chunks`, a separate `chunk_embeddings` table (untyped `vector`, one partial HNSW index per model), keyword search with the `simple` config and Python-side identifier splitting.
+- Search: vector + keyword (`ts_rank`; BM25 was tested and dropped), 20 results each, then the Voyage `rerank-3` reranker picks 8. If it fails, the RRF order is used.
+- Sign-in: GitHub OAuth, then our own tokens in HttpOnly cookies: a 15-minute access JWT and a 30-day refresh token that is replaced on every use. Postgres stores only the refresh token's hash.
+- GitHub API: only public data, read with the OAuth App's id and secret (5,000 requests an hour instead of 60), never with a user's token.
+- Limits (`limits.py`): 20 questions and 3 new repos per user in 24 hours, counted from saved rows, with no counter to keep in step. 5,000 chunks per repo. When Gemini's daily quota is used up, indexing pauses and continues the next day.
+- Personal lists over a shared index: users see only the repos in their own list (`user_repos`), but a repo is indexed once for everyone who has it. Chats are private.
+- Cancel: Postgres decides, Redis only delivers. The route sets the job to `cancelled`; the worker checks before each batch of 100 and never overwrites a cancelled job. Not possible while someone else has the repo too.
+- Resume: `POST /repos` again. Download and chunking start over; only texts without a saved vector go to Gemini.
+- Delete: the repo leaves the user's list and their chats about it are erased. The last user to do so deletes the repo, its chunks and the vectors no other repo uses. Emptied message rows and job rows stay, so deleting doesn't give back questions or repos.
+- Deleting one chat uses the same `erase_chats` as deleting a repo: the text goes, the emptied rows stay for the limit. `conversations.repository_id` is NULL for an erased chat.
+- Lock order in transactions: the repo's row, then the job's. A different order can deadlock.
+- MCP: off by default (`MCP_ENABLED`), because it has no sign-in. Personal keys come later.
+- Frontend design: the rules are in `frontend/DESIGN.md`, the classes per component in `frontend/ui-registry.md`. Read both before building UI. The source is the design canvas in `assets/` (not in git).
+- Next in Phase 4: permanent tests on a separate database, then CI. Both before a public demo.

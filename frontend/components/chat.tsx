@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Loader2, Menu } from "lucide-react";
+import { Loader2, Menu } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -9,6 +9,7 @@ import { ChatMessage } from "@/components/chat-message";
 import { ChatSidebar } from "@/components/chat-sidebar";
 import { CodeViewer } from "@/components/code-viewer";
 import { Composer } from "@/components/composer";
+import { ContourMap } from "@/components/contour-map";
 import { ErrorText } from "@/components/error-text";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { errorMessage, getMessages, isIndexing } from "@/lib/api";
@@ -161,9 +162,13 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
     }
   }
 
-  const isNewChat = chatId === null && messages.length === 0;
   // No such repo, or no answer from the server. Not when only a later check failed.
   const noRepo = !repo && repoError;
+  // Nothing to search yet. While it is indexing, useRepo asks again every 3 seconds, so
+  // the chat opens by itself.
+  const notIndexed = repo && !repo.searchable;
+  const closed = noRepo || notIndexed;
+  const isNewChat = !closed && chatId === null && messages.length === 0;
 
   return (
     <div className="flex h-dvh">
@@ -193,17 +198,6 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
             >
               <Menu />
             </Button>
-            <Link
-              href="/repos"
-              aria-label="Repositories"
-              title="Repositories"
-              className={cn(
-                buttonVariants({ variant: "ghost", size: "icon" }),
-                "-ml-2 max-md:hidden",
-              )}
-            >
-              <ArrowLeft />
-            </Link>
             <h1 className="min-w-0 truncate text-sm font-medium">
               <span className="font-normal text-muted-foreground">
                 {owner}/
@@ -219,7 +213,7 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
               </p>
             )}
           </header>
-          {(repo?.paused || repo?.state === "cancelled") && (
+          {!closed && (repo?.paused || repo?.state === "cancelled") && (
             <p
               role="status"
               className="border-b px-4 py-2 text-sm text-muted-foreground"
@@ -230,64 +224,97 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
             </p>
           )}
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {noRepo ? (
-              <div className="flex min-h-full flex-col items-center justify-center gap-4 px-6">
-                <ErrorText>{errorMessage(noRepo)}</ErrorText>
-                <Link
-                  href="/repos"
-                  className={cn(
-                    buttonVariants({ variant: "outline", size: "sm" }),
+          {/* A new chat has a flexible box above and below the message box, which puts it
+              in the middle. After the first question the lower one is gone, so the same
+              message box moves to the bottom and keeps the cursor.
+              isolate: keeps the map behind this box, but in front of the page */}
+          <div className="relative isolate flex min-h-0 flex-1 flex-col">
+            {isNewChat && <ContourMap />}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+              {closed ? (
+                <div className="m-auto flex flex-col items-center gap-4 px-6 text-center">
+                  {noRepo ? (
+                    <ErrorText>{errorMessage(noRepo)}</ErrorText>
+                  ) : (
+                    <p role="status">
+                      {repo && isIndexing(repo)
+                        ? "Still indexing. The chat opens here when it is done."
+                        : "This repository isn’t indexed yet. Start it again from your repositories."}
+                    </p>
                   )}
-                >
-                  Open repositories
-                </Link>
-              </div>
-            ) : isNewChat ? (
-              <NewChat onAsk={send} />
-            ) : (
-              <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
-                {saved.isLoading && (
-                  <p className="text-sm text-muted-foreground">Loading chat…</p>
-                )}
-                {saved.error && (
-                  <div className="flex flex-col items-start gap-1">
-                    <ErrorText>{errorMessage(saved.error)}</ErrorText>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="-ml-3"
-                      onClick={() => saved.refetch()}
-                    >
-                      Retry
-                    </Button>
-                  </div>
-                )}
-                {messages.map((message) => (
-                  <ChatMessage
-                    key={message.id}
-                    message={message}
-                    // A new message below the failed one: the failed one stays saved
-                    onRetry={running ? undefined : () => send(message.question)}
-                  />
-                ))}
+                  <Link
+                    href="/repos"
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "sm" }),
+                    )}
+                  >
+                    Open repositories
+                  </Link>
+                </div>
+              ) : isNewChat ? (
+                <div className="mx-auto mt-auto max-w-2xl px-6 pt-6 pb-4 text-center">
+                  <h2 className="text-[1.75rem] leading-8 font-semibold tracking-tight text-balance wrap-anywhere font-stretch-[90%]">
+                    Ask anything about{" "}
+                    {/* inline-block: a name with hyphens goes to the next line whole */}
+                    <span className="inline-block">{name}</span>
+                  </h2>
+                  <p className="mt-2 text-muted-foreground">
+                    Answers cite the file and lines they came from.
+                  </p>
+                </div>
+              ) : (
+                <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-6">
+                  {saved.isLoading && (
+                    <p className="text-sm text-muted-foreground">
+                      Loading chat…
+                    </p>
+                  )}
+                  {saved.error && (
+                    <div className="flex flex-col items-start gap-1">
+                      <ErrorText>{errorMessage(saved.error)}</ErrorText>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="-ml-3"
+                        onClick={() => saved.refetch()}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  )}
+                  {messages.map((message) => (
+                    <ChatMessage
+                      key={message.id}
+                      message={message}
+                      // A new message below the failed one: the failed one stays saved
+                      onRetry={
+                        running ? undefined : () => send(message.question)
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+              <div ref={bottom} />
+            </div>
+
+            {!closed && (
+              <Composer
+                placeholder={isNewChat ? "Ask a question…" : "Ask a follow-up…"}
+                running={running}
+                // Also when loading failed: a question would take the place of the old
+                // messages
+                loading={chatId !== null && !saved.data}
+                chatTokens={chatTokens}
+                onAsk={send}
+                onStop={() => abort.current?.abort()}
+              />
+            )}
+            {isNewChat && (
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+                <Examples onAsk={send} />
               </div>
             )}
-            <div ref={bottom} />
           </div>
-
-          {!noRepo && (
-            <Composer
-              placeholder={isNewChat ? "Ask a question…" : "Ask a follow-up…"}
-              running={running}
-              // Also when loading failed: a question would take the place of the old
-              // messages
-              loading={chatId !== null && !saved.data}
-              chatTokens={chatTokens}
-              onAsk={send}
-              onStop={() => abort.current?.abort()}
-            />
-          )}
         </main>
         <CodeViewer />
       </div>
@@ -301,29 +328,22 @@ const EXAMPLES = [
   "What does the README say?",
 ];
 
-/** An empty chat: what to do here, and questions to start with. */
-function NewChat({ onAsk }: { onAsk: (question: string) => void }) {
+/** Questions to start a new chat with. */
+function Examples({ onAsk }: { onAsk: (question: string) => void }) {
   return (
-    <div className="flex min-h-full flex-col items-center justify-center gap-4 px-6 text-center">
-      <p className="text-lg font-semibold">
-        Ask anything about this repository
-      </p>
-      <p className="-mt-2 max-w-sm text-muted-foreground">
-        Answers cite the file and lines they came from. Try one of these, or
-        write your own.
-      </p>
-      <div className="flex flex-wrap justify-center gap-2">
-        {EXAMPLES.map((question) => (
-          <Button
-            key={question}
-            size="sm"
-            variant="outline"
-            onClick={() => onAsk(question)}
-          >
-            {question}
-          </Button>
-        ))}
-      </div>
+    <div className="flex flex-wrap justify-center gap-2">
+      {EXAMPLES.map((question) => (
+        <Button
+          key={question}
+          size="sm"
+          variant="outline"
+          // Its own background: the map's lines would run through the text
+          className="bg-background"
+          onClick={() => onAsk(question)}
+        >
+          {question}
+        </Button>
+      ))}
     </div>
   );
 }

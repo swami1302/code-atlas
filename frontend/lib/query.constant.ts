@@ -3,6 +3,7 @@
 
 // account
 export const QUERY_GET_ME = "get_me"; // null: not signed in
+export const QUERY_GET_USAGE = "get_usage"; // of the daily limits
 
 // repos
 export const QUERY_GET_REPOS = "get_repos";

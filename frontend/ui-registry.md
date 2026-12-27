@@ -97,6 +97,9 @@ Last updated: 2026-12-27
 | Name     | `text-[17px] font-semibold tracking-tight font-stretch-[90%]`  |
 | Spacing  | `gap-2`                                                        |
 
+**Pattern notes:** the logo with the name is always `Brand`, here and in the chat list's bar. It
+links to the landing page.
+
 ### App bar (chat, chat list, code viewer)
 
 File: components/chat.tsx, components/chat-sidebar.tsx, components/code-viewer.tsx
@@ -150,19 +153,37 @@ Last updated: 2026-12-28
 | Property    | Class                                                                              |
 | ----------- | ---------------------------------------------------------------------------------- |
 | List        | `divide-y rounded-xl border bg-card text-sm`                                       |
-| Row         | `py-2 gap-x-3 has-[a:hover]:bg-muted`; the link `py-1 pl-4`, the rest `pr-2 gap-2` |
-| Name        | `font-medium`, the owner `text-muted-foreground`                                   |
-| Second line | `text-muted-foreground`, or `text-destructive` for a failed one or an error        |
-| Actions     | `Button size="sm" variant="ghost"`, then the badge, then delete (`size="icon"`)    |
-| Empty state | `rounded-xl border border-dashed border-input px-6 py-10 text-center text-sm`      |
+| Row         | `py-3 gap-x-3 has-[a:hover]:bg-muted`; the link `py-1 pl-5`, the rest `pr-2 gap-2` |
+| Name        | `text-base font-medium`, the owner `text-muted-foreground`                         |
+| Details     | `text-xs text-muted-foreground gap-x-4`; branch and commit in `font-mono`          |
+| Status line | `text-muted-foreground`, or `text-destructive` for a failed one or an error        |
+| Actions     | `Button size="sm" variant="ghost"`, then the state, then delete (`size="icon"`)    |
+| State       | `Badge`; "Ready" is only `text-xs text-muted-foreground` with a check              |
+| Empty state | `rounded-xl border border-dashed border-input bg-background px-6 py-10 text-sm`    |
 
 **Pattern notes:** only the link highlights the row, so a hovered button still stands out. An
 error shows in the row it belongs to. Without room beside the name, the actions wrap to the next
-line, on the right.
+line, on the right. "Ready" is the normal state, so it has no box: the others stand out.
 
-### Confirm box (delete a repository)
+### Limits left (scale bar)
 
-File: components/repo-row.tsx
+File: components/usage-left.tsx
+Last updated: 2026-12-28
+
+| Property    | Class                                                  |
+| ----------- | ------------------------------------------------------ |
+| Text        | `text-sm`, the numbers `font-medium`                   |
+| Bar         | `flex h-2 gap-0.5`, one cell for each question or repo |
+| Still left  | `border border-foreground bg-foreground`               |
+| Used        | `border border-input bg-background`                    |
+| Explanation | `text-muted-foreground`                                |
+
+**Pattern notes:** like the scale on a map. Filled means left, not used, the same as the text. Never
+magenta. The bar is hidden from screen readers, because the text says the same.
+
+### Confirm box (delete a repository or a chat)
+
+File: components/confirm-delete.tsx
 Last updated: 2026-12-28
 
 | Property | Class                                                                         |
@@ -174,7 +195,8 @@ Last updated: 2026-12-28
 | Error    | `ErrorText`, `mt-3`                                                           |
 | Buttons  | `mt-4 gap-2`, right-aligned: `outline` to keep it, then `destructive`         |
 
-**Pattern notes:** use Base UI's `AlertDialog` for anything that can't be undone: a click outside
+**Pattern notes:** use `ConfirmDelete` for every delete: it brings the trash button too. It is Base
+UI's `AlertDialog`, the right one for anything that can't be undone: a click outside
 doesn't close it, and focus starts on the safe button. The buttons say what happens ("Keep it",
 "Delete"), never "OK" or "Yes". An error stays in the box.
 
@@ -201,17 +223,37 @@ header, so it is visible however far the list is scrolled.
 ### Chat list
 
 File: components/chat-sidebar.tsx
-Last updated: 2026-12-27
+Last updated: 2026-12-28
 
-| Property     | Class                                                          |
-| ------------ | -------------------------------------------------------------- |
-| Container    | `p-2 text-sm`, items `gap-1`                                   |
-| Item         | `truncate rounded-lg px-3 py-2 hover:bg-muted`                 |
-| Current item | `aria-[current=page]:bg-muted aria-[current=page]:font-medium` |
-| Status       | `px-3 py-2 text-muted-foreground`                              |
+| Property     | Class                                                                          |
+| ------------ | ------------------------------------------------------------------------------ |
+| Bar          | `h-12 border-b px-2`, with `Brand`                                             |
+| Way back     | `px-3 py-2 text-muted-foreground hover:bg-muted`, `ArrowLeft`                  |
+| New chat     | `outline`, `sm`, the full width; `gap-2` to the way back                       |
+| Container    | `px-2 pb-2 text-sm`, items `gap-1`                                             |
+| Item         | `truncate rounded-lg px-3 py-2 hover:bg-muted`                                 |
+| Current item | `aria-[current=page]:bg-muted aria-[current=page]:font-medium`                 |
+| Status       | `px-3 py-2 text-muted-foreground`                                              |
+| Delete       | `opacity-0`, shown by `group-hover`, `group-focus-within` and `pointer-coarse` |
 
-**Pattern notes:** the current item is marked with `aria-current`, so a screen reader knows it
+**Pattern notes:** a button that only shows on hover must also show for the keyboard and on a touch
+screen. The current item is marked with `aria-current`, so a screen reader knows it
 too. Navigation has no lines between its items, unlike a list of things (`divide-y`).
+
+### Edge to drag (width of the chat list and the code)
+
+File: components/resizable-panel.tsx
+Last updated: 2026-12-28
+
+| Property      | Class                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------- |
+| Area          | `-mx-1 w-2 cursor-col-resize touch-none select-none`, hidden when the panel covers the page |
+| Hover, active | a 2px line over the border: `after:w-0.5`, `after:bg-input`; never magenta                  |
+| Focus         | the global focus ring                                                                       |
+
+**Pattern notes:** `role="separator"` with `tabIndex={0}` and the `aria-value…` attributes, so the
+arrow keys work too. A double-click resets it. Use `ResizablePanel` for any panel beside the chat:
+at least 352px (22rem) always stay for the chat.
 
 ### Panel that covers the page
 
@@ -228,6 +270,22 @@ Last updated: 2026-12-27
 focus comes back. Its first `<button>` must be Close.
 
 ## Chat
+
+### New chat
+
+File: components/chat.tsx, components/contour-map.tsx
+Last updated: 2026-12-28
+
+| Property   | Class                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| Background | `ContourMap` without `names`, in a `relative isolate` box                                 |
+| Heading    | `text-[1.75rem] leading-8 font-semibold tracking-tight font-stretch-[90%]`                |
+| Line below | `mt-2 text-muted-foreground`                                                              |
+| Examples   | `Button size="sm" variant="outline"` with `bg-background`, `gap-2`, below the message box |
+
+**Pattern notes:** anything with a border that lies on the map gets its own background, or the
+lines run through its text. The message box is the same element before and after the first
+question, so it keeps the cursor when it moves to the bottom.
 
 ### Coordinate (a citation)
 
@@ -317,14 +375,19 @@ Last updated: 2026-12-27
 File: app/page.tsx, components/hero-demo.tsx, components/contour-map.tsx
 Last updated: 2026-12-27
 
-| Property     | Class                                                                            |
-| ------------ | -------------------------------------------------------------------------------- |
-| Section      | `max-w-6xl px-6 py-16 lg:py-24`, `border-t` between them                         |
-| Headline     | `text-[2.5rem] sm:text-[3.5rem] font-semibold tracking-tight font-stretch-[85%]` |
-| Heading      | `text-[1.75rem] leading-8 font-semibold tracking-tight font-stretch-[90%]`       |
-| Lead         | `text-lg text-muted-foreground`                                                  |
-| Demo boxes   | `rounded-xl border bg-card`                                                      |
-| Contour map  | `var(--border)`, every fourth line `var(--contour)`                              |
-| Route        | `var(--route)`, 1.75px, `size-3` dots                                            |
-| How it works | `bg-foreground` line and dots, the last a diamond; not magenta                   |
-| Legend       | `divide-y rounded-xl border bg-card`, rows `px-5 py-4`                           |
+| Property     | Class                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| Section      | `max-w-6xl px-6 py-16 lg:py-24`, `border-t` between them                                  |
+| Headline     | `text-[2.5rem] sm:text-[3.5rem] font-semibold tracking-tight font-stretch-[85%]`          |
+| Heading      | `text-[1.75rem] leading-8 font-semibold tracking-tight font-stretch-[90%]`                |
+| Lead         | `text-lg text-muted-foreground`                                                           |
+| Demo boxes   | `rounded-xl border bg-card`                                                               |
+| Contour map  | `var(--border)`, every fourth line `var(--contour)`                                       |
+| Route        | `var(--route)`, 1.75px, `size-3` dots                                                     |
+| How it works | `bg-foreground` line and dots, the last a diamond; not magenta                            |
+| Search       | boxes `rounded-xl border bg-card px-5 py-4`, joined by `bg-foreground` lines; not magenta |
+| Legend       | `divide-y rounded-xl border bg-card`, rows `px-5 py-4`                                    |
+| Limits       | `border-t border-foreground pt-4`, title `text-lg font-semibold`, no box                  |
+
+**Pattern notes:** the numbers in "How it finds the right lines" and "Limits" are written by hand,
+the backend's values. Change both together.

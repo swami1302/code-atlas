@@ -33,7 +33,7 @@ export default function Page() {
 
       <main>
         <section className="relative isolate overflow-hidden border-b">
-          <ContourMap />
+          <ContourMap names />
           <div className="mx-auto grid max-w-6xl gap-14 px-6 pt-12 pb-16 lg:grid-cols-12 lg:gap-8 lg:pt-20 lg:pb-24">
             <div className="lg:col-span-5 lg:pt-4">
               <h1 className="text-[2.5rem] leading-[1.05] font-semibold tracking-tight font-stretch-[85%] sm:text-[3.5rem] sm:leading-none">
@@ -82,6 +82,50 @@ export default function Page() {
           </div>
         </section>
 
+        {/* The same facts as in backend/retrieval.py: change both together */}
+        <section className="border-t">
+          <div className="mx-auto grid max-w-6xl gap-10 px-6 py-16 lg:grid-cols-12 lg:gap-8 lg:py-24">
+            <div className="lg:col-span-5">
+              <h2 className={HEADING}>How it finds the right lines</h2>
+              <p className="mt-4 max-w-md text-lg text-muted-foreground">
+                Hybrid search: two searches run side by side, because each one
+                finds code that the other misses. Then a reranker reads what
+                they found and puts the best first.
+              </p>
+              <p className="mt-4 max-w-md text-muted-foreground">
+                If the reranker doesn’t answer in time, the two lists are merged
+                by rank instead (Reciprocal Rank Fusion). You still get your
+                answer.
+              </p>
+            </div>
+            <div className="lg:col-span-7">
+              <div className="grid grid-cols-2 gap-4">
+                <SearchStep title="Search by meaning" by="Gemini embeddings">
+                  “Login” also finds code that only says “authenticate”.
+                </SearchStep>
+                <SearchStep title="Search by word" by="Postgres full-text">
+                  Finds exact names, such as a function or a setting.
+                </SearchStep>
+              </div>
+              {/* From the middle of both boxes, joined into one line */}
+              <div
+                aria-hidden="true"
+                className="mx-[calc(25%-0.25rem)] h-4 border-x border-b border-foreground"
+              />
+              <Connector />
+              <SearchStep title="Rerank" by="Voyage AI rerank-3">
+                Reads up to 20 pieces of code from each search next to the
+                question, and keeps the best 8.
+              </SearchStep>
+              <Connector />
+              <SearchStep title="Answer" by="Gemini">
+                The agent reads them, searches again if something is missing,
+                and writes the answer with its citations.
+              </SearchStep>
+            </div>
+          </div>
+        </section>
+
         <section className="border-t">
           <div className="mx-auto grid max-w-6xl gap-10 px-6 py-16 lg:grid-cols-12 lg:gap-8 lg:py-24">
             <div className="lg:col-span-5">
@@ -125,6 +169,34 @@ export default function Page() {
                 Links open the commit that was indexed, so the line numbers
                 still match after the repository changes.
               </LegendRow>
+            </dl>
+          </div>
+        </section>
+
+        {/* The defaults in backend/config.py and indexing.py: change both together */}
+        <section className="border-t">
+          <div className="mx-auto max-w-6xl px-6 py-16 lg:py-24">
+            <h2 className={HEADING}>Limits</h2>
+            <p className="mt-4 max-w-xl text-lg text-muted-foreground">
+              All accounts share the same AI quota, so each one gets a part of
+              it.
+            </p>
+            <dl className="mt-10 grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
+              <Limit title="20 questions">
+                In any 24 hours, across all your repositories and chats.
+              </Limit>
+              <Limit title="3 new repositories">
+                In any 24 hours. One that is already indexed at its latest
+                commit doesn’t count.
+              </Limit>
+              <Limit title="5,000 pieces of code">
+                Per repository. A piece is about one function. Larger
+                repositories can’t be indexed.
+              </Limit>
+              <Limit title="Public code only">
+                Signing in shares your public GitHub profile, and gives no
+                access to private repositories.
+              </Limit>
             </dl>
           </div>
         </section>
@@ -177,6 +249,39 @@ function HowStep({
       <h3 className="text-lg font-semibold md:mt-6">{title}</h3>
       <p className="mt-2 max-w-xs text-muted-foreground">{children}</p>
     </li>
+  );
+}
+
+/** One box in the drawing of a search. */
+function SearchStep({
+  title,
+  by,
+  children,
+}: {
+  title: string;
+  by: string; // the model or database that does it
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border bg-card px-4 py-3 sm:px-5 sm:py-4">
+      <h3 className="font-medium">{title}</h3>
+      <p className="text-sm">{by}</p>
+      <p className="mt-1.5 text-sm text-muted-foreground">{children}</p>
+    </div>
+  );
+}
+
+/** The line down to the next box. */
+function Connector() {
+  return <div aria-hidden="true" className="mx-auto h-4 w-px bg-foreground" />;
+}
+
+function Limit({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="border-t border-foreground pt-4">
+      <dt className="text-lg font-semibold">{title}</dt>
+      <dd className="mt-2 text-muted-foreground">{children}</dd>
+    </div>
   );
 }
 

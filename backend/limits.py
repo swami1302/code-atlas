@@ -34,17 +34,32 @@ async def lock_user(session: AsyncSession, user_id: UUID) -> None:
     await session.execute(select(User.id).where(User.id == user_id).with_for_update())
 
 
-async def check_questions(session: AsyncSession, user_id: UUID) -> None:
-    """Answer 429 to a user with no questions left."""
-    await lock_user(session, user_id)
-    asked = await session.scalar(
+# The two counts, for the checks below and for GET /usage, so the page can't show another
+# number than the one that decides
+
+
+async def count_questions(session: AsyncSession, user_id: UUID) -> int:
+    return await session.scalar(
         select(func.count(Message.id))
         .join(Conversation, Conversation.id == Message.conversation_id)
         .where(
             Conversation.user_id == user_id, Message.created_at > func.now() - WINDOW
         )
     )
-    if asked >= settings.questions_per_day:
+
+
+async def count_repos(session: AsyncSession, user_id: UUID) -> int:
+    return await session.scalar(
+        select(func.count(IndexJob.id)).where(
+            IndexJob.requested_by == user_id, IndexJob.created_at > func.now() - WINDOW
+        )
+    )
+
+
+async def check_questions(session: AsyncSession, user_id: UUID) -> None:
+    """Answer 429 to a user with no questions left."""
+    await lock_user(session, user_id)
+    if await count_questions(session, user_id) >= settings.questions_per_day:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             f"You've used your {settings.questions_per_day} questions for the last "
@@ -83,12 +98,7 @@ async def check_repo(session: AsyncSession, user_id: UUID, ref: RepoRef) -> None
             )
         return
 
-    added = await session.scalar(
-        select(func.count(IndexJob.id)).where(
-            IndexJob.requested_by == user_id, IndexJob.created_at > func.now() - WINDOW
-        )
-    )
-    if added >= settings.repos_per_day:
+    if await count_repos(session, user_id) >= settings.repos_per_day:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             f"You've added your {settings.repos_per_day} new repositories for the last "

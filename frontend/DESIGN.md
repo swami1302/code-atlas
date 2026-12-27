@@ -14,8 +14,9 @@ Status: built on 2026-12-27, and compared with the design in light, night and on
 "Ask a repository anything. Get the file and the line." The repository is a territory, the
 agent's search is a route, and a citation is a coordinate.
 
-- **Territory:** contour lines, one summit per folder. Only behind the landing hero, never in the
-  app.
+- **Territory:** contour lines, one summit per folder. Behind the landing hero, and without the
+  folder names behind a new chat and the repositories page. Gone after the first question: never
+  behind an answer. A box or a button on the map has its own background, so no line runs through it.
 - **Route:** the agent's steps as a line. Solid dot: done. Hollow ring: working. Diamond: the
   answer.
 - **Coordinate:** a citation, always the same two-cell tag: `auth.service.ts │ 42–58`. It
@@ -81,20 +82,27 @@ of controls at least 3 to 1.
 ## Layout
 
 - **Landing:** `mx-auto max-w-6xl px-6`, sections `py-16 lg:py-24`.
-- **Repositories:** the same `h-14` top bar, then `mx-auto max-w-2xl px-4 py-12 sm:px-6`.
-- **Chat:** `flex h-dvh`; sidebar `md:w-64`, messages `max-w-3xl`, bars `h-12`.
-- **Code viewer:** a 32rem column from `xl` up; below that it covers the chat, not the sidebar.
-- **Phone:** the sidebar covers the page, with Close at the top and a link to the repositories at
-  the bottom.
+- **Repositories:** the same `h-14` top bar, then `max-w-6xl` in two columns from `lg` up, 5 and 7
+  of 12, like the landing's sections: heading, form and limits on the left, the list on the right.
+  Below that, one column in the same order.
+- **Chat:** `flex h-dvh`; messages `max-w-3xl`, bars `h-12`. The sidebar has, from the top: the logo
+  and name, "All repositories", New chat, the chats, the theme switch. Its edge can be dragged from
+  200 to 400px (256 at first), and the browser remembers the width.
+- **New chat:** the message box in the middle, a heading above it and the example questions below.
+  After the first question the box moves to the bottom.
+- **Code viewer:** a column from `xl` up, 512px wide at first. Its edge can be dragged like the
+  sidebar's, from 320 to 1200px, as long as 352px stay for the chat. Below `xl` it covers the chat,
+  not the sidebar.
+- **Phone:** the sidebar covers the page, with Close beside the logo.
 
 ## Screens
 
-| Screen       | Path                    | States                                                                                                               |
-| ------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Landing      | `/`                     | Hero with demo, "How it works" (three steps on a line), "Why you can check every answer" (legend), footer            |
-| Sign in      | a button, no page       | Default, hover, focus, "Opening GitHub…"; a failed one returns to `/?sign_in=failed`                                 |
-| Repositories | `/repos`                | List with every repo state, no repositories yet, error under the URL field                                           |
-| Chat         | `/repos/<owner>/<name>` | New chat with example questions, running, answered with code viewer, stopped, failed, search limit, made-up citation |
+| Screen       | Path                    | States                                                                                                                                                                        |
+| ------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Landing      | `/`                     | Hero with demo, "How it works" (three steps on a line), "How it finds the right lines" (the search as a drawing), "Why you can check every answer" (legend), "Limits", footer |
+| Sign in      | a button, no page       | Default, hover, focus, "Opening GitHub…"; a failed one returns to `/?sign_in=failed`                                                                                          |
+| Repositories | `/repos`                | List with every repo state, no repositories yet, error under the URL field                                                                                                    |
+| Chat         | `/repos/<owner>/<name>` | New chat with example questions, running, answered with code viewer, stopped, failed, search limit, made-up citation                                                          |
 
 ## Wording
 
@@ -103,14 +111,19 @@ of controls at least 3 to 1.
 - Errors say what happened and what to do: "Can't reach the server. Check your connection, then try
   again."
 - Empty states invite an action: "No repositories yet. Choose one of yours or paste a
-  public GitHub URL above."
+  public GitHub URL."
+- Limits: "12 of 20 questions left", never "today": each one comes back 24 hours after it was used.
 - Repo states: Queued, Indexing, Paused, Ready, Failed, Cancelled.
 - Repo actions: Cancel, Resume, Retry, Delete. "Cancel" only means "stop the indexing": a dialog
   closes with "Keep it".
-- Delete: "It leaves your list, and your chats about it are erased. This can't be undone."
+- Delete a repo: "It leaves your list, and your chats about it are erased. This can't be undone."
+- Delete a chat: "Delete this chat? Its questions and answers are erased. This can't be undone."
 - Paused, above the chat: "Indexing paused. Answers may miss some code until it continues."
 - Cancelled, above the chat: "Indexing cancelled. Resume it to search all of the code."
-- New chat: "Ask anything about this repository. Answers cite the file and lines they came from."
+- Not indexed yet: the row is no link and says "You can ask when indexing is done." The chat page
+  says "Still indexing. The chat opens here when it is done.", without a message box.
+- New chat: "Ask anything about full-stack-fastapi-template", with the repository's own name, then
+  "Answers cite the file and lines they came from."
 - Search limit: "The search hit its limit, so this answer may be incomplete. Ask about one area to
   search it fully."
 - Made-up citation: "One citation isn't in the code that was read, so that claim is unverified."
@@ -125,13 +138,17 @@ The design shows things the backend doesn't do.
 | "Clones it"                           | We download an archive, without the git history           | "Downloads it"                        |
 | "Indexing 1,240 of 3,580 files"       | No progress in the API                                    | Only "Indexing"                       |
 | Reason for a failed repo              | No reason in the API                                      | Generic text, with Retry              |
-| A failed repo isn't a link            | An older version of it may still work                     | Its name is a link                    |
+| A failed repo isn't a link            | An older version of it may still work                     | A link once it was indexed before     |
 | No paused state                       | Indexing pauses when the daily embedding quota is used up | "Paused" badge, a note above the chat |
 | Uncited lines around the cited code   | The API sends only the cited lines                        | Only the cited lines                  |
 | File name on a made-up citation       | The agent invented the label, so no file is known         | Only the label, struck through        |
 | Half an answer after Stop             | The answer arrives in one piece                           | The steps, then "Stopped."            |
 | No cancel, resume or delete           | Indexing can take days, and a list needs a way out        | Buttons in the row, a confirm box     |
 | Only a URL field to add a repository  | Most people want to ask about their own code              | "Choose from GitHub" beside the field |
+| No models or limits on the landing    | Visitors should know both before they sign in             | Two more sections                     |
+| Repositories in one narrow column     | Mostly empty, and each row said only "Ready"              | Two columns, map, details in each row |
+| New chat: small text, box at the end  | The page looked empty, and nothing said "Code Atlas"      | Map, heading and box in the middle    |
+| Only a back arrow in the chat         | Easy to miss                                              | Logo and "All repositories"           |
 | "Try again" reruns in place           | It asks again as a new message                            | Keep ours                             |
 | No token counts                       | We show them per answer and per chat                      | Keep them, as small grey text         |
 | "Try it on a public repo", signed out | Asking requires signing in                                | Opens `/repos`, which asks to sign in |

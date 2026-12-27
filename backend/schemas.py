@@ -51,6 +51,20 @@ class RepoResponse(BaseModel):
     state: str
     # Waiting for tomorrow's embedding quota; chat is already open
     paused: bool
+    # Questions can be asked. True while a newer commit is being indexed: until that is
+    # done, they search the version before it.
+    searchable: bool
+    indexed_at: datetime | None  # only when completed
+    chats: int | None = None  # the user's own chats about it; only counted for the list
+
+
+class UsageResponse(BaseModel):
+    """What the user did in the last 24 hours, and how much is allowed (limits.py)."""
+
+    questions: int
+    questions_limit: int
+    repos: int
+    repos_limit: int
 
 
 class ConversationResponse(BaseModel):

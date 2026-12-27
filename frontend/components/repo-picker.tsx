@@ -16,8 +16,7 @@ import {
   type Repo,
 } from "@/lib/api";
 import { QUERY_GET_GITHUB_REPOS } from "@/lib/query.constant";
-
-const DATE = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
+import { formatDate } from "@/lib/utils";
 
 /** A button that opens the user's own public GitHub repos, to add one without its URL. */
 export function RepoPicker({
@@ -61,7 +60,10 @@ export function RepoPicker({
         add.reset();
       }}
     >
-      <Dialog.Trigger render={<Button variant="outline" />}>
+      {/* Its own background: the map's lines would run through the text */}
+      <Dialog.Trigger
+        render={<Button variant="outline" className="bg-background" />}
+      >
         <GithubIcon /> Choose from GitHub
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -150,9 +152,7 @@ export function RepoPicker({
                   </div>
                   <div className="shrink-0 text-right text-xs text-muted-foreground max-sm:hidden">
                     <p>{repo.language}</p>
-                    {repo.pushed_at && (
-                      <p>{DATE.format(new Date(repo.pushed_at))}</p>
-                    )}
+                    {repo.pushed_at && <p>{formatDate(repo.pushed_at)}</p>}
                   </div>
                   {inList.has(`${repo.owner}/${repo.name}`) ? (
                     <span className="flex w-18 shrink-0 items-center justify-center gap-1.5 text-muted-foreground">

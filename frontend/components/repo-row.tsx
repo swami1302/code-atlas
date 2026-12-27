@@ -1,19 +1,17 @@
 "use client";
 
-import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Ban,
   Check,
   CircleAlert,
   Clock,
+  GitCommitHorizontal,
   Loader2,
   Pause,
-  Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
-import { ErrorText } from "@/components/error-text";
+import { ConfirmDelete } from "@/components/confirm-delete";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +29,7 @@ import {
   QUERY_GET_REPO,
   QUERY_GET_REPOS,
 } from "@/lib/query.constant";
+import { formatDate } from "@/lib/utils";
 
 /** One repository in the list: a link to its chat, its state, and what can be done with
  * it now. */
@@ -60,40 +59,68 @@ export function RepoRow({
   // Each error only next to its own button: it says nothing once the state has changed
   const error = (stopped && start.error) || (working && cancel.error) || null;
 
+  const about = (
+    <>
+      <span className="block truncate text-base">
+        <span className="text-muted-foreground">{repo.owner}/</span>
+        <span className="font-medium">{repo.name}</span>
+      </span>
+      <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span
+          title={`Branch ${repo.default_branch}, commit ${repo.commit_sha}`}
+          className="inline-flex min-w-0 items-center gap-1.5 font-mono"
+        >
+          <GitCommitHorizontal className="size-3.5 shrink-0" />
+          <span className="truncate">{repo.default_branch}</span>
+          {repo.commit_sha.slice(0, 7)}
+        </span>
+        {repo.indexed_at && <span>Indexed {formatDate(repo.indexed_at)}</span>}
+        {!!repo.chats && (
+          <span>
+            {repo.chats} {repo.chats === 1 ? "chat" : "chats"}
+          </span>
+        )}
+      </span>
+      {error ? (
+        <span role="alert" className="block text-destructive">
+          {errorMessage(error)}
+        </span>
+      ) : repo.state === "failed" ? (
+        <span className="block text-destructive">
+          Indexing failed. Retry to start it again.
+        </span>
+      ) : repo.state === "cancelled" ? (
+        <span className="block text-muted-foreground">
+          Resume to continue where it stopped.
+        </span>
+      ) : (
+        isIndexing(repo) &&
+        (opensByItself || !repo.searchable) && (
+          <span className="block text-muted-foreground">
+            {opensByItself
+              ? "This can take a few minutes. The chat opens by itself."
+              : "You can ask when indexing is done."}
+          </span>
+        )
+      )}
+    </>
+  );
+  const box =
+    "flex min-w-48 flex-1 basis-0 flex-col gap-1 rounded-sm py-1 pl-5";
+
   return (
     // The state and buttons take the next line when there is no room beside the name.
     // Only the link highlights the row: the buttons highlight themselves.
-    <li className="flex flex-wrap items-center gap-x-3 py-2 first:rounded-t-xl last:rounded-b-xl has-[a:hover]:bg-muted">
-      {/* Also a link when stopped: an older version of the repo may still work */}
-      <Link
-        href={repoPath(repo)}
-        className="min-w-48 flex-1 basis-0 rounded-sm py-1 pl-4"
-      >
-        <span className="block truncate">
-          <span className="text-muted-foreground">{repo.owner}/</span>
-          <span className="font-medium">{repo.name}</span>
-        </span>
-        {error ? (
-          <span role="alert" className="block text-destructive">
-            {errorMessage(error)}
-          </span>
-        ) : repo.state === "failed" ? (
-          <span className="block text-destructive">
-            Indexing failed. Retry to start it again.
-          </span>
-        ) : repo.state === "cancelled" ? (
-          <span className="block text-muted-foreground">
-            Resume to continue where it stopped.
-          </span>
-        ) : (
-          opensByItself &&
-          isIndexing(repo) && (
-            <span className="block text-muted-foreground">
-              This can take a few minutes. The chat opens by itself.
-            </span>
-          )
-        )}
-      </Link>
+    <li className="flex flex-wrap items-center gap-x-3 py-3 first:rounded-t-xl last:rounded-b-xl has-[a:hover]:bg-muted">
+      {/* No link before the first indexing is done: there is nothing to ask yet. Later it
+          stays one in every state, because the older version still answers. */}
+      {repo.searchable ? (
+        <Link href={repoPath(repo)} className={box}>
+          {about}
+        </Link>
+      ) : (
+        <div className={box}>{about}</div>
+      )}
       <div className="ml-auto flex items-center gap-2 pr-2">
         {stopped && (
           <Button
@@ -124,82 +151,35 @@ export function RepoRow({
   );
 }
 
-/** The delete button, and the question it asks first. */
 function DeleteRepo({ repo }: { repo: Repo }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
   const { owner, name } = repo;
 
-  const remove = useMutation({
-    mutationFn: () => deleteRepo(repo),
-    onSuccess: () => {
-      // Its chats are erased on the server, so forget our copies too: otherwise an old
-      // chat would still show from the cache
-      for (const key of [
-        QUERY_GET_REPO,
-        QUERY_GET_CONVERSATIONS,
-        QUERY_GET_MESSAGES,
-      ]) {
-        queryClient.removeQueries({ queryKey: [key, owner, name] });
-      }
-      // Out of the list right away; this row and its dialog go with it
-      queryClient.setQueryData<Repo[]>([QUERY_GET_REPOS], (all) =>
-        all?.filter((r) => r.repository_id !== repo.repository_id),
-      );
-      queryClient.invalidateQueries({ queryKey: [QUERY_GET_REPOS] });
-    },
-  });
+  function forget() {
+    // Its chats are erased on the server, so forget our copies too: otherwise an old
+    // chat would still show from the cache
+    for (const key of [
+      QUERY_GET_REPO,
+      QUERY_GET_CONVERSATIONS,
+      QUERY_GET_MESSAGES,
+    ]) {
+      queryClient.removeQueries({ queryKey: [key, owner, name] });
+    }
+    // Out of the list right away; this row and its dialog go with it
+    queryClient.setQueryData<Repo[]>([QUERY_GET_REPOS], (all) =>
+      all?.filter((r) => r.repository_id !== repo.repository_id),
+    );
+    queryClient.invalidateQueries({ queryKey: [QUERY_GET_REPOS] });
+  }
 
   return (
-    <AlertDialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        remove.reset(); // each opening starts without the last error
-      }}
-    >
-      <AlertDialog.Trigger
-        render={
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={`Delete ${owner}/${name}`}
-            title="Delete"
-          />
-        }
-      >
-        <Trash2 />
-      </AlertDialog.Trigger>
-      <AlertDialog.Portal>
-        <AlertDialog.Backdrop className="fixed inset-0 z-30 bg-background/80" />
-        <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-30 w-[calc(100%-2rem)] max-w-md -translate-1/2 rounded-xl border bg-popover p-4 text-sm text-popover-foreground outline-none">
-          <AlertDialog.Title className="text-lg font-semibold break-words">
-            Delete {owner}/{name}?
-          </AlertDialog.Title>
-          <AlertDialog.Description className="mt-1 text-muted-foreground">
-            It leaves your list, and your chats about it are erased. This
-            can&apos;t be undone.
-          </AlertDialog.Description>
-          {remove.isError && (
-            <ErrorText className="mt-3">{errorMessage(remove.error)}</ErrorText>
-          )}
-          <div className="mt-4 flex justify-end gap-2">
-            {/* Not "Cancel": in the list, that stops the indexing */}
-            <AlertDialog.Close render={<Button variant="outline" />}>
-              Keep it
-            </AlertDialog.Close>
-            <Button
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              {remove.isPending && <Loader2 className="animate-spin" />}
-              Delete
-            </Button>
-          </div>
-        </AlertDialog.Popup>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
+    <ConfirmDelete
+      name={`${owner}/${name}`}
+      question={`Delete ${owner}/${name}?`}
+      consequence="It leaves your list, and your chats about it are erased."
+      onDelete={() => deleteRepo(repo)}
+      onDeleted={forget}
+    />
   );
 }
 
@@ -212,8 +192,16 @@ const STATES = {
 };
 const PAUSED = { label: "Paused", Icon: Pause };
 
+/** Every state in a box, except the normal one: then the others stand out. */
 function StateBadge({ repo }: { repo: Repo }) {
   const { label, Icon } = repo.paused ? PAUSED : STATES[repo.state];
+  if (repo.state === "completed") {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Icon className="size-3.5" /> {label}
+      </span>
+    );
+  }
   return (
     <Badge variant={repo.state === "failed" ? "destructive" : "outline"}>
       <Icon className={repo.state === "processing" ? "animate-spin" : ""} />

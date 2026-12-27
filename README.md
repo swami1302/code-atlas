@@ -8,7 +8,29 @@ Example questions:
 - Explain this project to a new developer.
 - What does this function do, and where is it used?
 
-> **Status:** Phases 0 to 2 work: index a public repository, ask questions in the web app and get cited answers, or use the same search tools from an MCP client. Phase 3 (evaluation) is almost done: a check of the answer grades by a person is left.
+> **Status:** The app works locally: sign in with GitHub, add public repositories, ask questions and get cited answers. Still to do: automated tests with CI, a check of the answer grades by a person, and a public demo.
+
+## What it does
+
+- **Sign in with GitHub.** Every user has their own repository list and private chats.
+- **Add a repository** from your own public ones on GitHub, or paste the URL of any public one.
+- **Cancel, resume or delete it.** Resuming keeps the embeddings that are already done.
+- **Ask questions** in as many chats as you like, and delete the ones you don't need. You see each search the agent makes. A click on a citation opens the cited lines.
+- **Use it from an AI agent.** The same three search tools are available over MCP (off by default, because it has no sign-in yet).
+
+## How indexing works
+
+1. **Add:** the API saves the repository and a job in Postgres, and puts the job in a BullMQ queue on Redis.
+2. **Chunk:** a worker downloads the latest commit and splits the code into chunks along its functions and classes, with Tree-sitter.
+3. **Embed:** the chunks go to Gemini in batches of 100, and each batch is saved right away.
+4. **Switch:** when everything is done, the chat starts to use the new version in one step.
+
+Decisions behind it:
+
+- **One index, many users.** A repository is indexed once, however many users have it in their list. The same text is embedded only once, even across repositories.
+- **Postgres decides, Redis only delivers.** Cancelling changes the job's row. The worker checks it before each batch and can't overwrite it, so a cancel can't get lost.
+- **Deleting is real, but doesn't reset the limits.** The text of the chats is erased. Empty rows stay, because the daily limits (20 questions, 3 new repositories) count them.
+- **A used-up quota is a pause, not a failure.** Indexing continues the next day, and until then keyword search already works.
 
 ## Evaluation
 
@@ -51,11 +73,12 @@ These are small benchmarks, run once. Method, every experiment and limits: [back
 
 | Part | Technology |
 |---|---|
-| Frontend | Next.js, React, Tailwind CSS, pnpm |
+| Frontend | Next.js, React, Tailwind CSS, Base UI, TanStack Query, pnpm |
 | Backend | FastAPI, Python 3.14, uv |
 | Database | Postgres + pgvector on Neon, SQLAlchemy (async) + asyncpg, Alembic migrations |
 | Queue and cache | Redis on Upstash, BullMQ |
-| AI models | Gemini embeddings and chat LLM, Voyage AI reranker |
+| Sign-in | GitHub OAuth, JWT access token and rotating refresh token in HttpOnly cookies |
+| AI models | Gemini `gemini-embedding-2` embeddings, Voyage AI `rerank-3` reranker, any chat LLM with an OpenAI-compatible API (Gemini by default) |
 | Code quality | ruff (Python), ESLint + Prettier (frontend), husky + lint-staged pre-commit hook |
 | Local development | Docker Compose |
 
@@ -66,6 +89,11 @@ code-atlas/
 ├── frontend/              # Next.js app
 ├── backend/               # FastAPI app (uv project)
 │   ├── main.py            # API routes
+│   ├── auth.py            # GitHub sign-in, access and refresh tokens
+│   ├── github.py          # reads repositories from GitHub
+│   ├── limits.py          # daily limits per user
+│   ├── conversations.py   # saves and erases chats
+│   ├── jobs.py            # the queue, and the only way the worker changes a job
 │   ├── worker.py          # background indexing jobs (BullMQ)
 │   ├── indexing.py        # one indexing run: download, chunk, embed, save
 │   ├── chunking.py        # splits code into chunks with Tree-sitter
@@ -124,7 +152,7 @@ Notes for `backend/.env`:
 
 ```bash
 curl http://localhost:8000/health
-# {"status":"ok","database":"ok","redis":"ok"}
+# {"success":true,"message":"Healthy","data":{"database":"ok","redis":"ok"}}
 ```
 
 ## Development workflow
@@ -170,9 +198,9 @@ On every `git commit`, lint-staged runs on the staged files only, re-stages any 
 
 - [x] **Phase 0: Foundation.** Docker setup, Neon and Upstash connections, Alembic migrations, code-quality tooling.
 - [x] **Phase 1: Repository ingestion.** Download public repositories, parse code with Tree-sitter, chunk and embed it.
-- [x] **Phase 2: First working RAG chat.** Hybrid search (vector + keyword), an agent that answers with file and line citations, and an MCP server. Automated tests are still to do.
-- [ ] **Phase 3: RAG evaluation.** A benchmark dataset and published retrieval and answer quality metrics.
-- [ ] **Phase 4: Authentication and private repositories.** GitHub OAuth and repository-level access control.
+- [x] **Phase 2: First working RAG chat.** Hybrid search (vector + keyword), an agent that answers with file and line citations, and an MCP server.
+- [ ] **Phase 3: RAG evaluation.** A benchmark dataset and published retrieval and answer quality metrics. Left: a check of the answer grades by a person.
+- [ ] **Phase 4: Users.** Done: GitHub sign-in, personal repository lists, private chats, daily limits, cancel, resume and delete. Left: automated tests and CI. Private repositories are not supported.
 - [ ] **Phase 5: Advanced code intelligence.** Reference graph and agentic retrieval.
-- [ ] **Phase 6: Production-style packaging.** Production images, CI/CD.
+- [ ] **Phase 6: Production-style packaging.** Production images, automatic deployment.
 - [ ] **Phase 7: AWS deployment.** A public demo.

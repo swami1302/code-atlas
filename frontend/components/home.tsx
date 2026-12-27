@@ -9,6 +9,7 @@ import { RepoPicker } from "@/components/repo-picker";
 import { RepoRow } from "@/components/repo-row";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { UsageLeft } from "@/components/usage-left";
 import {
   addRepo,
   errorMessage,
@@ -17,12 +18,13 @@ import {
   repoPath,
   type Repo,
 } from "@/lib/api";
-import { QUERY_GET_REPOS } from "@/lib/query.constant";
+import { QUERY_GET_REPOS, QUERY_GET_USAGE } from "@/lib/query.constant";
 
 const EXAMPLE = "swami1302/workflow_automation";
 
-/** Two ways to add a repository (from the user's GitHub, or by URL), and the list of
- * them with each one's indexing state. */
+/** Two ways to add a repository (from the user's GitHub, or by URL), what is left of the
+ * daily limits, and the list with each one's indexing state. Two cells of the page's
+ * grid (app/repos/page.tsx). */
 export function Home() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -42,10 +44,16 @@ export function Home() {
   function show(repo: Repo) {
     queryClient.setQueryData<Repo[]>([QUERY_GET_REPOS], (all = []) =>
       all.some((r) => r.repository_id === repo.repository_id)
-        ? all.map((r) => (r.repository_id === repo.repository_id ? repo : r))
+        ? all.map((r) =>
+            // Only the list's own answer has the number of chats: keep it until then
+            r.repository_id === repo.repository_id
+              ? { ...repo, chats: r.chats }
+              : r,
+          )
         : [repo, ...all],
     );
     queryClient.invalidateQueries({ queryKey: [QUERY_GET_REPOS] });
+    queryClient.invalidateQueries({ queryKey: [QUERY_GET_USAGE] });
   }
 
   function showStarted(repo: Repo) {
@@ -75,20 +83,19 @@ export function Home() {
 
   return (
     <>
-      <form
-        className="mt-6"
-        // Our own message below the field, not the browser's popup
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (url.trim()) add.mutate(url);
-        }}
-      >
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex max-w-md flex-col gap-8 lg:col-span-5">
+        <form
+          className="flex flex-col items-start gap-2"
+          // Our own message below the field, not the browser's popup
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (url.trim()) add.mutate(url);
+          }}
+        >
           <RepoPicker added={repos.data ?? []} onAdded={showStarted} />
           <span className="text-sm text-muted-foreground">or</span>
-          {/* Below 16rem of room, the field and its button take the next line */}
-          <div className="flex min-w-64 flex-1 gap-2">
+          <div className="flex w-full gap-2">
             <Input
               type="url"
               aria-label="GitHub repository URL"
@@ -106,51 +113,51 @@ export function Home() {
               Add
             </Button>
           </div>
-        </div>
-        {add.isError && (
-          <ErrorText id="url-error" className="mt-2">
-            {errorMessage(add.error)}
-          </ErrorText>
-        )}
-      </form>
+          {add.isError && (
+            <ErrorText id="url-error">{errorMessage(add.error)}</ErrorText>
+          )}
+        </form>
+        <UsageLeft />
+      </div>
 
-      {repos.isPending && (
-        <p className="mt-8 text-sm text-muted-foreground">Loading…</p>
-      )}
-      {repos.isError && (
-        <ErrorText className="mt-8">{errorMessage(repos.error)}</ErrorText>
-      )}
-      {repos.data?.length === 0 && (
-        <div className="mt-8 rounded-xl border border-dashed border-input px-6 py-10 text-center text-sm">
-          <p className="font-medium">No repositories yet</p>
-          <p className="mt-1 text-muted-foreground">
-            Choose one of yours or paste a public GitHub URL above. Indexing
-            starts right away.
-          </p>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mt-3"
-            disabled={add.isPending}
-            onClick={() => add.mutate(EXAMPLE)}
-          >
-            Try {EXAMPLE}
-          </Button>
-        </div>
-      )}
-      {repos.data && repos.data.length > 0 && (
-        <ul className="mt-8 divide-y rounded-xl border bg-card text-sm">
-          {repos.data.map((repo) => (
-            <RepoRow
-              key={repo.repository_id}
-              repo={repo}
-              opensByItself={repo === waited}
-              onStarted={showStarted}
-              onCancelled={show}
-            />
-          ))}
-        </ul>
-      )}
+      {/* min-w-0: a long name is cut instead of making the column wider */}
+      <div className="min-w-0 lg:col-span-7 lg:col-start-6 lg:row-span-2 lg:row-start-1">
+        {repos.isPending && (
+          <p className="text-sm text-muted-foreground">Loading…</p>
+        )}
+        {repos.isError && <ErrorText>{errorMessage(repos.error)}</ErrorText>}
+        {repos.data?.length === 0 && (
+          <div className="rounded-xl border border-dashed border-input bg-background px-6 py-10 text-center text-sm">
+            <p className="font-medium">No repositories yet</p>
+            <p className="mt-1 text-muted-foreground">
+              Choose one of yours or paste a public GitHub URL. Indexing starts
+              right away.
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="mt-3"
+              disabled={add.isPending}
+              onClick={() => add.mutate(EXAMPLE)}
+            >
+              Try {EXAMPLE}
+            </Button>
+          </div>
+        )}
+        {repos.data && repos.data.length > 0 && (
+          <ul className="divide-y rounded-xl border bg-card text-sm">
+            {repos.data.map((repo) => (
+              <RepoRow
+                key={repo.repository_id}
+                repo={repo}
+                opensByItself={repo.repository_id === waitingFor}
+                onStarted={showStarted}
+                onCancelled={show}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
     </>
   );
 }

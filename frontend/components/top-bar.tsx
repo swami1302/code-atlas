@@ -5,6 +5,22 @@ import { Logo } from "@/components/icons";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
 
+/** The logo and the name, a link to the landing page. */
+export function Brand({ onClick }: { onClick?: () => void }) {
+  return (
+    <Link
+      href="/"
+      onClick={onClick}
+      className="flex items-center gap-2 rounded-lg text-foreground"
+    >
+      <Logo />
+      <span className="text-[17px] font-semibold tracking-tight font-stretch-[90%]">
+        Code Atlas
+      </span>
+    </Link>
+  );
+}
+
 /** The bar on the landing page and the repositories page. */
 export function TopBar({
   children, // links before the theme switch
@@ -23,15 +39,7 @@ export function TopBar({
           className,
         )}
       >
-        <Link
-          href="/"
-          className="flex items-center gap-2 rounded-lg text-foreground"
-        >
-          <Logo />
-          <span className="text-[17px] font-semibold tracking-tight font-stretch-[90%]">
-            Code Atlas
-          </span>
-        </Link>
+        <Brand />
         <div className="flex items-center gap-2">
           {children}
           <ThemeToggle />
