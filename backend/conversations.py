@@ -1,7 +1,8 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import limits
 from agent import ToolDone
@@ -36,7 +37,10 @@ async def save_question(
             # Sends the INSERT now: the message needs the id Postgres gives it
             await session.flush()
         else:
-            conversation = await session.get(Conversation, conversation_id)
+            # Locked, so its repo can't be deleted before the question is saved
+            conversation = await session.get(
+                Conversation, conversation_id, with_for_update=True
+            )
             if (
                 conversation is None
                 or conversation.user_id != user_id
@@ -51,6 +55,37 @@ async def save_question(
         session.add(message)
         await session.commit()  # one transaction: no conversation without a message
         return message
+
+
+async def erase_chats(
+    session: AsyncSession, user_id: UUID, repository_id: UUID
+) -> None:
+    """Erase the user's chats about a repo that they delete, in the caller's
+    transaction. The text and the steps go. The empty rows stay, without the repo:
+    limits.py counts them, so deleting a repo doesn't give its questions back. And they
+    can't come back when the user adds the repo again."""
+    # Locked until the commit: an answer that is still running is saved before this, and
+    # erased here, or after it, when save_result sees that the chat has no repo any more
+    result = await session.scalars(
+        select(Conversation.id)
+        .where(
+            Conversation.user_id == user_id, Conversation.repository_id == repository_id
+        )
+        .with_for_update()
+    )
+    mine = result.all()
+    messages = select(Message.id).where(Message.conversation_id.in_(mine))
+    for statement in (
+        delete(ToolCallLog).where(ToolCallLog.message_id.in_(messages)),
+        update(Message)
+        .where(Message.conversation_id.in_(mine))
+        .values(question="", answer=None, citations={}, error=None, usage=None),
+        update(Conversation)
+        .where(Conversation.id.in_(mine))
+        .values(title="", repository_id=None),
+    ):
+        # False: no loaded objects to keep in step with the database
+        await session.execute(statement.execution_options(synchronize_session=False))
 
 
 async def load_history(conversation_id: UUID) -> list[tuple[str, str]]:
@@ -120,6 +155,18 @@ async def save_result(
 
     try:
         async with SessionLocal() as session:
+            # Nothing to save when the user deleted the repo meanwhile: its chats are
+            # erased. The lock makes erase_chats wait until this is saved.
+            chat = await session.scalar(
+                select(Conversation.id)
+                .join(Message, Message.conversation_id == Conversation.id)
+                .where(
+                    Message.id == message_id, Conversation.repository_id.is_not(None)
+                )
+                .with_for_update(of=Conversation)
+            )
+            if chat is None:
+                return
             await session.execute(
                 update(Message).where(Message.id == message_id).values(**outcome)
             )

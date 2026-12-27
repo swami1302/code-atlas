@@ -5,10 +5,11 @@ import { isAxiosError } from "axios";
 import { ThemeProvider } from "next-themes";
 import { useState, type ReactNode } from "react";
 
-/** Try a failed query once more, but not a 401: api.ts already tried to renew the
- * access token, so only signing in helps. */
+/** Try a failed query once more, but not after a 401 or a 404: signed out and not found
+ * are answers, and asking again gives the same one. */
 function retry(failures: number, error: Error) {
-  return failures < 1 && !(isAxiosError(error) && error.status === 401);
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return failures < 1 && status !== 401 && status !== 404;
 }
 
 // next-themes puts a small script in the server's HTML that sets the theme before the

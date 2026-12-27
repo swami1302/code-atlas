@@ -11,9 +11,9 @@ export default function Page() {
     <>
       <TopBar />
       <main className="mx-auto w-full max-w-2xl px-4 py-12 sm:px-6">
-        <h1 className="text-lg font-semibold">Repositories</h1>
+        <h1 className="text-lg font-semibold">Your repositories</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Paste a public GitHub URL to index it.
+          Add one of yours from GitHub, or the URL of any public one.
         </p>
         <Suspense>
           <RequireSignIn className="mt-6">

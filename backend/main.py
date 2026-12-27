@@ -11,29 +11,34 @@ from fastapi import Depends, FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from redis.asyncio import Redis
-from sqlalchemy import select, text
-from sqlalchemy.dialects.postgresql import distinct_on, insert
+from sqlalchemy import Select, delete, exists, select, text, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 import auth
 import conversations
 import limits
-import retrieval
 from agent import Answer, ToolCall, ToolDone, run_agent
 from auth import CurrentUserId
 from config import settings
-from db import Session, engine
+from db import Session, SessionLocal, engine
 from errors import register_error_handlers
-from github import RepoError, resolve_repo
-from jobs import enqueue_index
+from github import GitHubRepo, RepoError, list_public_repos, resolve_repo
+from jobs import dequeue_index, enqueue_index
 from log import setup_logging
 from mcp_server import mcp
 from models import (
+    Chunk,
+    ChunkEmbedding,
     Conversation,
     IndexJob,
     Message,
     Repository,
     RepoSnapshot,
     ToolCallLog,
+    User,
+    UserRepo,
 )
 from schemas import (
     AddRepoRequest,
@@ -74,7 +79,7 @@ if settings.mcp_enabled:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_url],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type"],
     # Lets the browser send the sign-in cookies along (auth.py)
     allow_credentials=True,
@@ -83,10 +88,9 @@ app.add_middleware(
 # One shared client; it keeps its own connection pool to Upstash.
 redis = Redis.from_url(settings.redis_url)
 
-# Every repo and chat route needs a signed-in user, or it answers 401. A route that uses
-# the user's id takes a CurrentUserId; the others get dependencies=SIGNED_IN, which is
-# the same check. Repos are shared by all users, chats are private to their owner.
-SIGNED_IN = [Depends(auth.current_user_id)]
+# Every repo and chat route takes a CurrentUserId, so it answers 401 to anyone who isn't
+# signed in. Users only see the repos in their own list, and only their own chats. The
+# index behind a repo is shared: it is made once, however many users have the repo.
 
 
 @app.get("/health")
@@ -99,12 +103,14 @@ async def health() -> ApiResponse[dict[str, str]]:
     return ApiResponse(message="Healthy", data={"database": "ok", "redis": "ok"})
 
 
-# Message per job state. Only GET shows "failed": POST resets it to "queued" first.
+# Message per job state. Adding a repo never answers "failed" or "cancelled": it resets
+# both to "queued" first.
 REPO_MESSAGES = {
     "queued": "Repository queued for indexing",
     "processing": "Repository is being indexed",
-    "completed": "Repository already indexed",
+    "completed": "Repository is ready",
     "failed": "Indexing failed",
+    "cancelled": "Indexing cancelled",
 }
 
 
@@ -131,6 +137,12 @@ async def add_repo(
         )
         .returning(Repository)
     )
+    # Into the user's list. Nothing happens if it is in there already.
+    await session.execute(
+        insert(UserRepo)
+        .values(user_id=user_id, repository_id=repo.id)
+        .on_conflict_do_nothing()
+    )
     snapshot = await session.scalar(
         insert(RepoSnapshot)
         .values(repository_id=repo.id, commit_sha=ref.commit_sha)
@@ -151,8 +163,8 @@ async def add_repo(
         )
         .returning(IndexJob)
     )
-    # Re-submitting a failed snapshot is the retry
-    if job.state == "failed":
+    # Re-submitting is the retry of a failed snapshot and the resume of a cancelled one
+    if job.state in ("failed", "cancelled"):
         job.state, job.error = "queued", None
     await session.commit()
 
@@ -179,17 +191,41 @@ async def add_repo(
     )
 
 
-# Every repo with its newest snapshot and that snapshot's job. DISTINCT ON keeps the
-# first row of each repo; the ORDER BY makes that the newest snapshot, and lists the
-# newest repos first (uuidv7 ids sort by time). It doesn't use current_snapshot_id:
-# that stays empty until the first indexing is done or paused.
-NEWEST_SNAPSHOTS = (
-    select(Repository, RepoSnapshot, IndexJob)
-    .join(RepoSnapshot, RepoSnapshot.repository_id == Repository.id)
-    .join(IndexJob, IndexJob.snapshot_id == RepoSnapshot.id)
-    .ext(distinct_on(Repository.id))
-    .order_by(Repository.id.desc(), RepoSnapshot.created_at.desc())
-)
+def my_repos(user_id: UUID) -> Select:
+    """The repos in the user's list, last added first, each with its newest snapshot and
+    that snapshot's job. Not with current_snapshot_id: that stays empty until the first
+    indexing is done or paused."""
+    # Runs once per repo of the list: the id of that repo's newest snapshot
+    other = aliased(RepoSnapshot)
+    newest = (
+        select(other.id)
+        .where(other.repository_id == Repository.id)
+        .order_by(other.created_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return (
+        select(Repository, RepoSnapshot, IndexJob)
+        .join(UserRepo, UserRepo.repository_id == Repository.id)
+        .join(RepoSnapshot, RepoSnapshot.id == newest)
+        .join(IndexJob, IndexJob.snapshot_id == RepoSnapshot.id)
+        .where(UserRepo.user_id == user_id)
+        .order_by(UserRepo.created_at.desc(), Repository.id.desc())
+    )
+
+
+async def find_repo(
+    session: AsyncSession, user_id: UUID, owner: str, name: str
+) -> tuple[Repository, RepoSnapshot, IndexJob]:
+    """One repo of the user's list. The same 404 for a repo that doesn't exist and one
+    that only others have, so it doesn't reveal what other users added."""
+    rows = await session.execute(
+        my_repos(user_id).where(Repository.owner == owner, Repository.name == name)
+    )
+    row = rows.first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{owner}/{name} not found")
+    return row
 
 
 def repo_response(
@@ -209,33 +245,144 @@ def repo_response(
     )
 
 
-# The home page's list, in any state: the UI shows which ones are still indexing
-@app.get("/repos", dependencies=SIGNED_IN)
-async def list_repos(session: Session) -> ApiResponse[list[RepoResponse]]:
-    rows = await session.execute(NEWEST_SNAPSHOTS)
+# The user's list, in any state: the UI shows which ones are still indexing
+@app.get("/repos")
+async def list_repos(
+    session: Session, user_id: CurrentUserId
+) -> ApiResponse[list[RepoResponse]]:
+    rows = await session.execute(my_repos(user_id))
     return ApiResponse(
         message="Repositories", data=[repo_response(*row) for row in rows]
     )
 
 
-# The home page polls this while a repo is being indexed
-@app.get("/repos/{owner}/{name}", dependencies=SIGNED_IN)
-async def get_repo(
-    owner: str, name: str, session: Session
-) -> ApiResponse[RepoResponse]:
-    result = await session.execute(
-        NEWEST_SNAPSHOTS.where(Repository.owner == owner, Repository.name == name)
+async def lock_repo(session: AsyncSession, user_id: UUID, repo: Repository) -> bool:
+    """Lock the repo's row until the commit, and say whether other users have it too.
+    add_repo changes the same row, so it has to wait: nobody can add the repo between
+    this check and what the caller does next."""
+    # A query of its own: the next one then sees what was saved while this one waited
+    await session.execute(
+        select(Repository.id).where(Repository.id == repo.id).with_for_update()
     )
-    row = result.first()
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{owner}/{name} not found")
-    data = repo_response(*row)
+    others = exists().where(
+        UserRepo.repository_id == repo.id, UserRepo.user_id != user_id
+    )
+    return await session.scalar(select(others))
+
+
+# Stops the indexing. Resuming is POST /repos again. Answers with the state the repo has
+# afterwards, so cancelling twice, or just after it finished, is not an error.
+@app.post("/repos/{owner}/{name}/cancel")
+async def cancel_repo(
+    owner: str, name: str, session: Session, user_id: CurrentUserId
+) -> ApiResponse[RepoResponse]:
+    repo, snapshot, job = await find_repo(session, user_id, owner, name)
+    if await lock_repo(session, user_id, repo):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Someone else is using this repository too, so it keeps indexing.",
+        )
+    # Also an older commit's job: a paused one can still be waiting
+    snapshots = select(RepoSnapshot.id).where(RepoSnapshot.repository_id == repo.id)
+    result = await session.scalars(
+        update(IndexJob)
+        .where(
+            IndexJob.snapshot_id.in_(snapshots),
+            IndexJob.state.in_(("queued", "processing")),
+        )
+        .values(state="cancelled", error=None)
+        .returning(IndexJob.snapshot_id)
+    )
+    cancelled = result.all()
+    await session.commit()
+
+    # Postgres first: a job that is running now stops at its next check (worker.py)
+    for snapshot_id in cancelled:
+        await dequeue_index(snapshot_id)
+    await session.refresh(job)
+    return ApiResponse(
+        message=REPO_MESSAGES[job.state], data=repo_response(repo, snapshot, job)
+    )
+
+
+# Takes the repo out of the user's list and erases their chats about it. The last user
+# to do so deletes the repo itself.
+@app.delete("/repos/{owner}/{name}")
+async def delete_repo(
+    owner: str, name: str, session: Session, user_id: CurrentUserId
+) -> ApiResponse[None]:
+    repo, _, _ = await find_repo(session, user_id, owner, name)
+    shared = await lock_repo(session, user_id, repo)
+    await session.execute(
+        delete(UserRepo).where(
+            UserRepo.user_id == user_id, UserRepo.repository_id == repo.id
+        )
+    )
+    await conversations.erase_chats(session, user_id, repo.id)
+    snapshots = []
+    if not shared:
+        result = await session.scalars(
+            select(RepoSnapshot.id).where(RepoSnapshot.repository_id == repo.id)
+        )
+        snapshots = result.all()
+        # Vectors belong to a text, not to a repo: keep those that a chunk of another
+        # repo has too
+        other = aliased(Chunk)
+        await session.execute(
+            delete(ChunkEmbedding)
+            .where(
+                ChunkEmbedding.content_hash.in_(
+                    select(Chunk.content_hash).where(Chunk.snapshot_id.in_(snapshots))
+                ),
+                ~exists().where(
+                    other.content_hash == ChunkEmbedding.content_hash,
+                    other.snapshot_id.not_in(snapshots),
+                ),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        # Postgres deletes its snapshots and chunks with it (ON DELETE CASCADE). The
+        # index_jobs rows stay, for the limit of new repos per day.
+        await session.execute(delete(Repository).where(Repository.id == repo.id))
+    await session.commit()
+
+    for snapshot_id in snapshots:
+        await dequeue_index(snapshot_id)
+    logger.info("%s/%s deleted (shared: %s)", owner, name, shared)
+    return ApiResponse(message="Repository deleted")
+
+
+# The user's own public repos on GitHub, to choose from instead of pasting a URL. Read
+# from GitHub each time and never saved. Only for the user who is signed in: the name
+# comes from our database, not from the request.
+@app.get("/github-repos")
+async def list_github_repos(
+    session: Session, user_id: CurrentUserId
+) -> ApiResponse[list[GitHubRepo]]:
+    username = await session.scalar(select(User.username).where(User.id == user_id))
+    if username is None:  # deleted while the access token was still valid
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in")
+    try:
+        repos = await list_public_repos(username)
+    except RepoError as e:
+        logger.warning("No GitHub repos for %s: %s", username, e)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+    return ApiResponse(message="GitHub repositories", data=repos)
+
+
+# The chat page polls this while the repo is being indexed
+@app.get("/repos/{owner}/{name}")
+async def get_repo(
+    owner: str, name: str, session: Session, user_id: CurrentUserId
+) -> ApiResponse[RepoResponse]:
+    data = repo_response(*await find_repo(session, user_id, owner, name))
     return ApiResponse(message=REPO_MESSAGES[data.state], data=data)
 
 
 # The sidebar's list: the user's own chats about the repo, newest first (uuidv7 ids
-# sort by time). Only titles: a chat's messages load when it is opened. An unknown repo
-# gives an empty list; the page's GET /repos/{owner}/{name} already reports a 404.
+# sort by time). Only titles: a chat's messages load when it is opened. A repo that
+# isn't in the user's list has no chats of theirs (erase_chats); the page's
+# GET /repos/{owner}/{name} already reports a 404.
 @app.get("/repos/{owner}/{name}/conversations")
 async def list_conversations(
     owner: str, name: str, session: Session, user_id: CurrentUserId
@@ -265,12 +412,17 @@ async def list_messages(
     messages = await session.scalars(
         select(Message)
         .join(Conversation, Conversation.id == Message.conversation_id)
-        .where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+        .where(
+            Conversation.id == conversation_id,
+            Conversation.user_id == user_id,
+            Conversation.repository_id.is_not(None),
+        )
         .order_by(Message.id)
     )
     messages = messages.all()
     # A chat is saved together with its first message, so no messages: no such chat, or
-    # someone else's. The same 404 for both, so it doesn't reveal that the chat exists.
+    # someone else's, or erased with its repo. The same 404 for all, so it doesn't
+    # reveal that the chat exists.
     if not messages:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
 
@@ -312,15 +464,18 @@ async def list_messages(
     return ApiResponse(message="Messages", data=data)
 
 
-async def indexed_snapshot(owner: str, name: str) -> UUID:
-    """The repo's current snapshot. A dependency, so it runs before the stream
-    starts: an unknown repo still gets a normal JSON 404, not a broken stream."""
-    snapshot_id = await retrieval.current_snapshot_id(f"{owner}/{name}")
-    if snapshot_id is None:
+async def indexed_snapshot(owner: str, name: str, user_id: CurrentUserId) -> UUID:
+    """The snapshot that questions about the repo search. A dependency, so it runs
+    before the stream starts: an unknown repo still gets a normal JSON 404, not a
+    broken stream."""
+    # Its own short session: the request's one would stay open for the whole answer
+    async with SessionLocal() as session:
+        repo, _, _ = await find_repo(session, user_id, owner, name)
+    if repo.current_snapshot_id is None:
         raise HTTPException(
-            status.HTTP_404_NOT_FOUND, f"{owner}/{name} not found or not indexed yet"
+            status.HTTP_404_NOT_FOUND, f"{owner}/{name} is not indexed yet"
         )
-    return snapshot_id
+    return repo.current_snapshot_id
 
 
 async def saved_question(
@@ -397,13 +552,9 @@ def error_event(error: Exception) -> ServerSentEvent:
 # FastAPI's built-in SSE: the generator's yields become SSE messages, with
 # keep-alive pings every 15s. If the client disconnects, the generator is
 # cancelled, which stops the agent before its next LLM call.
-# SIGNED_IN runs before the other dependencies: for a visitor who isn't signed in,
-# nothing is looked up or saved.
-@app.post(
-    "/repos/{owner}/{name}/ask",
-    response_class=EventSourceResponse,
-    dependencies=SIGNED_IN,
-)
+# Both dependencies need the user's id first: for a visitor who isn't signed in, nothing
+# is looked up or saved.
+@app.post("/repos/{owner}/{name}/ask", response_class=EventSourceResponse)
 async def ask(
     owner: str,
     name: str,

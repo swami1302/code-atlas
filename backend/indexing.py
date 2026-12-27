@@ -26,6 +26,7 @@ import chunking
 import embedding
 from db import SessionLocal
 from github import RepoError, download_tarball
+from jobs import mark_processing
 from models import Chunk, ChunkEmbedding, Repository, RepoSnapshot
 
 # The indexing pipeline for one snapshot. worker.py only handles the queue and job
@@ -213,6 +214,8 @@ async def embed_chunks(
             )
         ).all()
         for batch in itertools.batched(missing, embedding.BATCH_SIZE):
+            # Stops here if the user cancelled. The batches before this one are saved.
+            await mark_processing(snapshot_id)
             vectors = await embedding.embed_documents([texts[h] for h in batch])
             rows = [
                 {"content_hash": h, "model": embedding.MODEL_KEY, "embedding": v}

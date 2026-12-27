@@ -1,29 +1,20 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 @import "shadcn/tailwind.css";
-
-@custom-variant dark (&:is(.dark *));
 
 /* Rules and the reason behind each colour: DESIGN.md */
 
 @theme inline {
   --font-sans: var(--font-instrument-sans);
   --font-mono: var(--font-jetbrains-mono);
-  --font-heading: var(--font-instrument-sans);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -80,17 +71,12 @@
   --background: oklch(0.968 0.004 134.8);
   --foreground: oklch(0.209 0.013 170.1);
   --card: oklch(0.987 0.003 128.5);
-  --card-foreground: var(--foreground);
   --popover: var(--card);
   --popover-foreground: var(--foreground);
   --primary: var(--foreground);
   --primary-foreground: var(--background);
-  --secondary: var(--muted);
-  --secondary-foreground: var(--foreground);
   --muted: oklch(0.933 0.007 145.5);
   --muted-foreground: oklch(0.499 0.016 166.7);
-  --accent: var(--muted);
-  --accent-foreground: var(--foreground);
   --destructive: oklch(0.425 0.151 29.4);
   --border: oklch(0.885 0.009 150.7);
   --input: oklch(0.639 0.016 162.2);

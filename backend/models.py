@@ -80,7 +80,8 @@ class RefreshToken(Base):
 
 
 class Repository(Base):
-    """A GitHub project (e.g. fastapi/fastapi). One row per repo, shared by all users."""
+    """A GitHub project (e.g. fastapi/fastapi). One row per repo, however many users
+    have it: who does is in user_repos."""
 
     __tablename__ = "repositories"
     __table_args__ = (UniqueConstraint("owner", "name"),)
@@ -95,6 +96,26 @@ class Repository(Base):
     # Autogenerate gets this wrong: migrations must add it with op.create_foreign_key.
     current_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("repo_snapshots.id", use_alter=True, ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class UserRepo(Base):
+    """A repo in a user's list. Users only see the repos in their own list, but the same
+    repo is indexed once for everyone who has it."""
+
+    __tablename__ = "user_repos"
+
+    # Both together are the primary key, so a repo can't be in one list twice. Its index
+    # starts with user_id, so it also finds a user's list.
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Its own index answers the other question: who else has this repo?
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("repositories.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -190,7 +211,8 @@ Index(
 )
 
 
-JOB_STATES = ("queued", "processing", "completed", "failed")
+# cancelled: a user stopped it. It stays stopped until the repo is added again.
+JOB_STATES = ("queued", "processing", "completed", "failed", "cancelled")
 
 
 class IndexJob(Base):
@@ -205,8 +227,10 @@ class IndexJob(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=UUIDV7)
-    snapshot_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("repo_snapshots.id", ondelete="CASCADE")
+    # NULL once the repo is deleted. The row stays, because it counts towards the user's
+    # new repos per day: deleting a repo must not give one back.
+    snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("repo_snapshots.id", ondelete="SET NULL")
     )
     # Who added the repo, to limit new repos per user. NULL for jobs from before
     # sign-in, or when the user is deleted: the repo is shared, so it stays.
@@ -232,7 +256,10 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, server_default=UUIDV7)
-    repository_id: Mapped[uuid.UUID] = mapped_column(
+    # NULL once the user deleted the repo from their list. The chat's text is erased
+    # then, but its rows stay, because its questions count towards the user's daily
+    # limit: deleting a repo must not give them back.
+    repository_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("repositories.id", ondelete="CASCADE"), index=True
     )
     # Whose chat it is: only this user can see it or add to it

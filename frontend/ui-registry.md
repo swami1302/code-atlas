@@ -40,17 +40,19 @@ sign. A neutral note about an answer looks the same with `Info` and `text-muted-
 File: components/ui/button.tsx
 Last updated: 2026-12-27
 
-| Property  | Class                                                    |
-| --------- | -------------------------------------------------------- |
-| Base      | `rounded-lg text-sm font-medium gap-2`, icon `size-4`    |
-| `default` | `bg-primary text-primary-foreground hover:bg-primary/90` |
-| `outline` | `border border-input hover:bg-muted`                     |
-| `ghost`   | `hover:bg-muted`                                         |
-| Sizes     | default `h-9 px-3.5`, `sm` `h-8 px-3`, `lg` `h-11 px-5`  |
-| `icon`    | `size-8 text-muted-foreground hover:text-foreground`     |
-| Disabled  | `opacity-40`                                             |
+| Property      | Class                                                            |
+| ------------- | ---------------------------------------------------------------- |
+| Base          | `rounded-lg text-sm font-medium gap-2`, icon `size-4`            |
+| `default`     | `bg-primary text-primary-foreground hover:bg-primary/90`         |
+| `outline`     | `border border-input hover:bg-muted`                             |
+| `ghost`       | `hover:bg-muted`                                                 |
+| `destructive` | `bg-destructive text-primary-foreground hover:bg-destructive/90` |
+| Sizes         | default `h-9 px-3.5`, `sm` `h-8 px-3`, `lg` `h-11 px-5`          |
+| `icon`        | `size-8 text-muted-foreground hover:text-foreground`             |
+| Disabled      | `opacity-40`                                                     |
 
-**Pattern notes:** one `default` button per view. Icon-only buttons need an `aria-label`. A link
+**Pattern notes:** one `default` button per view. `destructive` only inside a confirm box; what
+opens the box is a quiet `ghost` button. Icon-only buttons need an `aria-label`. A link
 that looks like a button uses `cn(buttonVariants({ … }))`.
 
 ### Badge
@@ -142,16 +144,59 @@ marked with `data-highlighted`, for the mouse and the keyboard alike, not with `
 
 ### Repository list
 
-File: components/home.tsx
-Last updated: 2026-12-27
+File: components/repo-row.tsx, components/home.tsx
+Last updated: 2026-12-28
 
-| Property    | Class                                                                         |
-| ----------- | ----------------------------------------------------------------------------- |
-| List        | `divide-y rounded-xl border bg-card text-sm`                                  |
-| Row         | `px-4 py-3 gap-3 hover:bg-muted`                                              |
-| Name        | `font-medium`, the owner `text-muted-foreground`                              |
-| Second line | `text-muted-foreground`, or `text-destructive` for a failed one               |
-| Empty state | `rounded-xl border border-dashed border-input px-6 py-10 text-center text-sm` |
+| Property    | Class                                                                              |
+| ----------- | ---------------------------------------------------------------------------------- |
+| List        | `divide-y rounded-xl border bg-card text-sm`                                       |
+| Row         | `py-2 gap-x-3 has-[a:hover]:bg-muted`; the link `py-1 pl-4`, the rest `pr-2 gap-2` |
+| Name        | `font-medium`, the owner `text-muted-foreground`                                   |
+| Second line | `text-muted-foreground`, or `text-destructive` for a failed one or an error        |
+| Actions     | `Button size="sm" variant="ghost"`, then the badge, then delete (`size="icon"`)    |
+| Empty state | `rounded-xl border border-dashed border-input px-6 py-10 text-center text-sm`      |
+
+**Pattern notes:** only the link highlights the row, so a hovered button still stands out. An
+error shows in the row it belongs to. Without room beside the name, the actions wrap to the next
+line, on the right.
+
+### Confirm box (delete a repository)
+
+File: components/repo-row.tsx
+Last updated: 2026-12-28
+
+| Property | Class                                                                         |
+| -------- | ----------------------------------------------------------------------------- |
+| Backdrop | `bg-background/80`                                                            |
+| Box      | `rounded-xl border bg-popover p-4 text-sm text-popover-foreground`, no shadow |
+| Title    | `text-lg font-semibold`, a question that names the thing                      |
+| Text     | `mt-1 text-muted-foreground`                                                  |
+| Error    | `ErrorText`, `mt-3`                                                           |
+| Buttons  | `mt-4 gap-2`, right-aligned: `outline` to keep it, then `destructive`         |
+
+**Pattern notes:** use Base UI's `AlertDialog` for anything that can't be undone: a click outside
+doesn't close it, and focus starts on the safe button. The buttons say what happens ("Keep it",
+"Delete"), never "OK" or "Yes". An error stays in the box.
+
+### Dialog (choose from GitHub)
+
+File: components/repo-picker.tsx
+Last updated: 2026-12-28
+
+| Property    | Class                                                                           |
+| ----------- | ------------------------------------------------------------------------------- |
+| Backdrop    | `bg-background/80`                                                              |
+| Box         | `rounded-xl border bg-popover text-sm text-popover-foreground`, no shadow       |
+| Header      | `border-b p-4`; title `text-lg font-semibold`, line below it muted, `mt-1`      |
+| Close       | `Button size="icon" variant="ghost"` with `X`, top right                        |
+| Row         | `px-4 py-3 gap-3`, `divide-y`; no hover, because only its button does something |
+| Row details | `text-xs text-muted-foreground`, right-aligned, hidden on a phone               |
+| Row button  | `Button size="sm" variant="outline"`; done: `Check` and "Added", muted          |
+| Status      | `p-4 text-muted-foreground`, or an `ErrorText` with a Retry button              |
+
+**Pattern notes:** use Base UI's `Dialog`: it keeps the focus inside, closes on Escape and gives
+the focus back. The header stays, only the list scrolls. An error of an action shows in the
+header, so it is visible however far the list is scrolled.
 
 ### Chat list
 

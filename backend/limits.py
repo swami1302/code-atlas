@@ -53,8 +53,9 @@ async def check_questions(session: AsyncSession, user_id: UUID) -> None:
 
 
 async def check_repo(session: AsyncSession, user_id: UUID, ref: RepoRef) -> None:
-    """Answer 429 to a user with no new repos left, or when a repo keeps failing. Only
-    a commit that nobody has added yet is new: adding a known one starts no new work."""
+    """Answer 429 to a user with no new repos left, or when a repo keeps failing or
+    being cancelled. Only a commit that nobody has added yet is new: adding a known one
+    starts no new work."""
     await lock_user(session, user_id)
     result = await session.execute(
         select(
@@ -73,10 +74,12 @@ async def check_repo(session: AsyncSession, user_id: UUID, ref: RepoRef) -> None
     job = result.first()
     if job is not None:
         # A retry adds no row to count, so it has its own limit, shared by all users
-        if job.state == "failed" and job.attempts >= MAX_RUNS and job.recent:
+        stopped = job.state in ("failed", "cancelled")
+        if stopped and job.attempts >= MAX_RUNS and job.recent:
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,
-                f"Indexing {ref.owner}/{ref.name} keeps failing. Try again tomorrow.",
+                f"Indexing {ref.owner}/{ref.name} was started too many times. "
+                "Try again tomorrow.",
             )
         return
 

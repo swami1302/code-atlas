@@ -13,7 +13,8 @@ const api = axios.create({ baseURL: API_URL, withCredentials: true });
 
 let refreshing: Promise<boolean> | null = null;
 
-/** Get a new access token after a 401; false when the user has to sign in again.
+/** Get a new access token after a 401; false when the user has to sign in again. Throws
+ * when the server can't answer: that says nothing about who is signed in.
  * Requests that fail together share one refresh. */
 export function refreshAccessToken() {
   // axios, not api: a 401 from the refresh itself must not start another refresh
@@ -21,7 +22,10 @@ export function refreshAccessToken() {
     .post(`${API_URL}/auth/refresh`, null, { withCredentials: true })
     .then(
       () => true,
-      () => false,
+      (error) => {
+        if (isAxiosError(error) && error.response?.status === 401) return false;
+        throw error;
+      },
     )
     .finally(() => {
       refreshing = null;
@@ -52,7 +56,7 @@ export type Repo = {
   snapshot_id: string;
   commit_sha: string;
   job_id: string;
-  state: "queued" | "processing" | "completed" | "failed";
+  state: "queued" | "processing" | "completed" | "failed" | "cancelled";
   // Waiting for tomorrow's embedding quota. Its chat is open: see worker.py's pause()
   paused: boolean;
 };
@@ -92,9 +96,38 @@ export async function getRepo(owner: string, name: string) {
   return response.data.data;
 }
 
+// Same shape as GitHubRepo in backend/github.py
+export type GitHubRepo = {
+  owner: string;
+  name: string;
+  description: string | null;
+  language: string | null;
+  pushed_at: string | null;
+};
+
+/** The signed-in user's own public repos on GitHub, last pushed first. */
+export async function listGitHubRepos() {
+  const response = await api.get<ApiResponse<GitHubRepo[]>>("/github-repos");
+  return response.data.data;
+}
+
+/** Add a repo to the user's list, by its URL or as owner/name. */
 export async function addRepo(url: string) {
   const response = await api.post<ApiResponse<Repo>>("/repos", { url });
   return response.data.data;
+}
+
+/** Stop a repo's indexing. Adding the repo again continues it. */
+export async function cancelRepo(repo: Repo) {
+  const response = await api.post<ApiResponse<Repo>>(
+    `/repos/${repo.owner}/${repo.name}/cancel`,
+  );
+  return response.data.data;
+}
+
+/** Take a repo out of the user's list, and erase their chats about it. */
+export async function deleteRepo(repo: Repo) {
+  await api.delete(`/repos/${repo.owner}/${repo.name}`);
 }
 
 // Same shape as ConversationResponse in backend/schemas.py

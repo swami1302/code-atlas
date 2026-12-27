@@ -40,7 +40,7 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
   // The chat the running question belongs to. Null until a new chat gets its id.
   const streamChat = useRef<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const { data: repo } = useRepo(owner, name);
+  const { data: repo, error: repoError } = useRepo(owner, name);
   const selectCitation = useCitationStore((s) => s.select);
 
   const saved = useQuery({
@@ -162,6 +162,8 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
   }
 
   const isNewChat = chatId === null && messages.length === 0;
+  // No such repo, or no answer from the server. Not when only a later check failed.
+  const noRepo = !repo && repoError;
 
   return (
     <div className="flex h-dvh">
@@ -217,17 +219,31 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
               </p>
             )}
           </header>
-          {repo?.paused && (
+          {(repo?.paused || repo?.state === "cancelled") && (
             <p
               role="status"
               className="border-b px-4 py-2 text-sm text-muted-foreground"
             >
-              Indexing paused. Answers may miss some code until it continues.
+              {repo.paused
+                ? "Indexing paused. Answers may miss some code until it continues."
+                : "Indexing cancelled. Resume it to search all of the code."}
             </p>
           )}
 
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {isNewChat ? (
+            {noRepo ? (
+              <div className="flex min-h-full flex-col items-center justify-center gap-4 px-6">
+                <ErrorText>{errorMessage(noRepo)}</ErrorText>
+                <Link
+                  href="/repos"
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "sm" }),
+                  )}
+                >
+                  Open repositories
+                </Link>
+              </div>
+            ) : isNewChat ? (
               <NewChat onAsk={send} />
             ) : (
               <div className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-6">
@@ -235,7 +251,17 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
                   <p className="text-sm text-muted-foreground">Loading chat…</p>
                 )}
                 {saved.error && (
-                  <ErrorText>{errorMessage(saved.error)}</ErrorText>
+                  <div className="flex flex-col items-start gap-1">
+                    <ErrorText>{errorMessage(saved.error)}</ErrorText>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="-ml-3"
+                      onClick={() => saved.refetch()}
+                    >
+                      Retry
+                    </Button>
+                  </div>
                 )}
                 {messages.map((message) => (
                   <ChatMessage
@@ -250,14 +276,18 @@ export function Chat({ owner, name }: { owner: string; name: string }) {
             <div ref={bottom} />
           </div>
 
-          <Composer
-            placeholder={isNewChat ? "Ask a question…" : "Ask a follow-up…"}
-            running={running}
-            loading={saved.isLoading}
-            chatTokens={chatTokens}
-            onAsk={send}
-            onStop={() => abort.current?.abort()}
-          />
+          {!noRepo && (
+            <Composer
+              placeholder={isNewChat ? "Ask a question…" : "Ask a follow-up…"}
+              running={running}
+              // Also when loading failed: a question would take the place of the old
+              // messages
+              loading={chatId !== null && !saved.data}
+              chatTokens={chatTokens}
+              onAsk={send}
+              onStop={() => abort.current?.abort()}
+            />
+          )}
         </main>
         <CodeViewer />
       </div>

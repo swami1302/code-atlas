@@ -7,6 +7,7 @@ export const QUERY_GET_ME = "get_me"; // null: not signed in
 // repos
 export const QUERY_GET_REPOS = "get_repos";
 export const QUERY_GET_REPO = "get_repo"; // + owner, name
+export const QUERY_GET_GITHUB_REPOS = "get_github_repos"; // the user's own, on GitHub
 
 // chats
 export const QUERY_GET_CONVERSATIONS = "get_conversations"; // + owner, name

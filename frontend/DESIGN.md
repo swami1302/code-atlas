@@ -102,9 +102,14 @@ of controls at least 3 to 1.
 - Steps: `Searching “login”…` while running, then `Searched “login”, 8 snippets`.
 - Errors say what happened and what to do: "Can't reach the server. Check your connection, then try
   again."
-- Empty states invite an action: "No repositories yet. Paste a public GitHub URL above."
-- Repo states: Queued, Indexing, Paused, Ready, Failed.
+- Empty states invite an action: "No repositories yet. Choose one of yours or paste a
+  public GitHub URL above."
+- Repo states: Queued, Indexing, Paused, Ready, Failed, Cancelled.
+- Repo actions: Cancel, Resume, Retry, Delete. "Cancel" only means "stop the indexing": a dialog
+  closes with "Keep it".
+- Delete: "It leaves your list, and your chats about it are erased. This can't be undone."
 - Paused, above the chat: "Indexing paused. Answers may miss some code until it continues."
+- Cancelled, above the chat: "Indexing cancelled. Resume it to search all of the code."
 - New chat: "Ask anything about this repository. Answers cite the file and lines they came from."
 - Search limit: "The search hit its limit, so this answer may be incomplete. Ask about one area to
   search it fully."
@@ -125,7 +130,8 @@ The design shows things the backend doesn't do.
 | Uncited lines around the cited code   | The API sends only the cited lines                        | Only the cited lines                  |
 | File name on a made-up citation       | The agent invented the label, so no file is known         | Only the label, struck through        |
 | Half an answer after Stop             | The answer arrives in one piece                           | The steps, then "Stopped."            |
-| "Your repositories"                   | Repositories are shared by all users                      | "Repositories"                        |
+| No cancel, resume or delete           | Indexing can take days, and a list needs a way out        | Buttons in the row, a confirm box     |
+| Only a URL field to add a repository  | Most people want to ask about their own code              | "Choose from GitHub" beside the field |
 | "Try again" reruns in place           | It asks again as a new message                            | Keep ours                             |
 | No token counts                       | We show them per answer and per chat                      | Keep them, as small grey text         |
 | "Try it on a public repo", signed out | Asking requires signing in                                | Opens `/repos`, which asks to sign in |

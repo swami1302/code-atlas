@@ -31,14 +31,15 @@ export function SignInButton({
   return (
     <a
       href={SIGN_IN_URL}
-      // Ctrl or Cmd opens a new tab, so this page isn't going anywhere
-      onClick={(e) => setOpening(!e.ctrlKey && !e.metaKey)}
+      // Ctrl or Cmd opens a new tab and Shift a new window: this page stays. It can
+      // still be clicked while opening, because Escape stops the browser's loading.
+      onClick={(e) => setOpening(!e.ctrlKey && !e.metaKey && !e.shiftKey)}
       className={cn(
         buttonVariants({
           size,
           variant: size === "sm" ? "outline" : "default",
         }),
-        opening && "pointer-events-none opacity-60",
+        opening && "opacity-60",
       )}
     >
       <Icon

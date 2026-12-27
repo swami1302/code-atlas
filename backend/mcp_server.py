@@ -98,10 +98,10 @@ async def find_snapshot(repo: str) -> tuple[UUID, str]:
                 .limit(1)
             )
             full = f"{found.owner}/{found.name}"
-            if state == "failed":
+            if state in ("failed", "cancelled"):
                 raise ToolError(
-                    f"Indexing {full} failed. Add it again at "
-                    f"{settings.frontend_url}/repos to retry."
+                    f"Indexing {full} was stopped ({state}). Add it again at "
+                    f"{settings.frontend_url}/repos to continue."
                 )
             raise ToolError(f"{full} is still being indexed; try again in a minute.")
     return found.current_snapshot_id, f"{found.owner}/{found.name} @ {sha[:7]}"
